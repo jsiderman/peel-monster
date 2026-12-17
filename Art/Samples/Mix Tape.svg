@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="206" viewBox="0 0 240 206" fill="#19192F" stroke="#19192F" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+<g transform="rotate(9 120 100)">
+  <rect x="15" y="36" width="210" height="144" rx="17"/>
+  <rect x="15" y="29" width="210" height="144" rx="17" fill="#8060FF"/>
+  <rect x="31" y="44" width="178" height="92" rx="10" fill="#FFF5DB" stroke-width="5"/>
+  <path d="M34 75H206V95H34Z" stroke="none" fill="#FF694E"/>
+  <path d="M34 94H206V112H34Z" stroke="none" fill="#FFC84B"/>
+  <path d="M34 111H206V126Q206 133 199 133H41Q34 133 34 126Z" stroke="none" fill="#63E0B1"/>
+  <rect x="49" y="81" width="142" height="42" rx="21" fill="#8060FF" stroke-width="5"/>
+  <rect x="92" y="93" width="56" height="18" rx="5" fill="#5DBBFF" stroke-width="4.5"/>
+  <path d="M94 95H106Q109 103 106 109H94Z M136 95H146V109H136Q132 103 136 95" stroke="none"/>
+  <path d="M116 93v5 M124 93v5" stroke-width="3"/>
+  <g fill="#FFF5DB" stroke-width="4">
+    <circle cx="70" cy="102" r="12"/>
+    <circle cx="170" cy="102" r="12"/>
+    <path d="M58 102h5m7-11v4m11 7h-4m-7 11v-4 M158 102h5m7-11v4m11 7h-4m-7 11v-4"/>
+  </g>
+  <path d="M52 173L60 148H180L188 173Z" fill="#5DBBFF" stroke-width="5"/>
+  <path d="M73 161h1 M166 161h1 M32 155h1 M207 155h1 M92 162h6 M142 162h6" stroke-width="8"/>
+  <path d="M46 53H64L60 69H42Z" fill="#FF694E" stroke="none"/>
+  <path d="M71 61H140 M153 61h6 M172 61h23" stroke-width="4.5"/>
+</g>
+</svg>

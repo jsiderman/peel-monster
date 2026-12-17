@@ -1,0 +1,72 @@
+[
+  {
+    "file": "Samples/Cosmic Pickup.png",
+    "name": "Cosmic Pickup",
+    "x": 112.5,
+    "y": 48.0,
+    "width": 1015,
+    "height": 1040,
+    "visible": true,
+    "addOutline": true
+  },
+  {
+    "file": "Samples/Mix Tape.png",
+    "name": "Mix Tape",
+    "x": 1255.0,
+    "y": 37.0,
+    "width": 1190,
+    "height": 956,
+    "visible": true,
+    "addOutline": true
+  },
+  {
+    "file": "Samples/Daisy Days.png",
+    "name": "Daisy Days",
+    "x": 49.0,
+    "y": 1223.0,
+    "width": 692,
+    "height": 694,
+    "visible": true,
+    "addOutline": true
+  },
+  {
+    "file": "Samples/Peel Pal.png",
+    "name": "Peel Pal",
+    "x": 765.0,
+    "y": 1018.0,
+    "width": 1090,
+    "height": 1014,
+    "visible": true,
+    "addOutline": true
+  },
+  {
+    "file": "Samples/Turbo Coffee.png",
+    "name": "Turbo Coffee",
+    "x": 1889.0,
+    "y": 1155.0,
+    "width": 602,
+    "height": 780,
+    "visible": true,
+    "addOutline": true
+  },
+  {
+    "file": "Samples/Roller Disco.png",
+    "name": "Roller Disco",
+    "x": 57.0,
+    "y": 2074.5,
+    "width": 1160,
+    "height": 1135,
+    "visible": true,
+    "addOutline": true
+  },
+  {
+    "file": "Samples/Sunny Drip.png",
+    "name": "Sunny Drip",
+    "x": 1340.0,
+    "y": 2107.0,
+    "width": 1120,
+    "height": 1110,
+    "visible": true,
+    "addOutline": true
+  }
+]

@@ -1,0 +1,42 @@
+# Allow only public source, samples and documentation. Keep local libraries and builds out.
+*
+!.gitignore
+!.github/
+!.github/workflows/
+!.github/workflows/macOS.yml
+!README.md
+!LICENSE
+!ARTWORK.md
+!Info.plist
+!AppIcon.icns
+!build.command
+!test.command
+!Export Stickers.jsx
+!Sources/
+!Sources/*.swift
+!Tests/
+!Tests/*.swift
+!Art/
+!Art/AppIcon.svg
+!Art/Samples/
+!Art/Samples/Cosmic Pickup.svg
+!Art/Samples/Daisy Days.svg
+!Art/Samples/Mix Tape.svg
+!Art/Samples/Peel Pal.svg
+!Art/Samples/Roller Disco.svg
+!Art/Samples/Sunny Drip.svg
+!Art/Samples/Turbo Coffee.svg
+!Starter/
+!Starter/Sheet.json
+!Starter/Samples/
+!Starter/Samples/Cosmic Pickup.png
+!Starter/Samples/Daisy Days.png
+!Starter/Samples/Mix Tape.png
+!Starter/Samples/Peel Pal.png
+!Starter/Samples/Roller Disco.png
+!Starter/Samples/Sunny Drip.png
+!Starter/Samples/Turbo Coffee.png
+!Docs/
+!Docs/preview.png
+!Docs/workspace.png
+!Docs/packing.png

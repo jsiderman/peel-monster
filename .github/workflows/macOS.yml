@@ -1,0 +1,15 @@
+name: macOS
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./test.command
+      - run: ./build.command
+      - run: codesign --verify --strict "Peel Monster.app"
