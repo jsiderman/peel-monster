@@ -56,11 +56,23 @@ struct Placement: Codable, Equatable, Identifiable {
     }
 
     func draw(_ image: CGImage, in context: CGContext) {
+        // A fractional origin or a second rescale can blur a three-pixel stroke.
+        // Snap only the printed raster, never the user's inch measurements.
+        var target = self
+        var matrix = transform
+        if angle.truncatingRemainder(dividingBy: 90) == 0 {
+            target.width = width.rounded()
+            target.height = height.rounded()
+            target.center = center
+            matrix = target.transform
+            matrix.tx.round()
+            matrix.ty.round()
+        }
         context.saveGState()
-        context.concatenate(transform)
-        context.translateBy(x: 0, y: height)
+        context.concatenate(matrix)
+        context.translateBy(x: 0, y: target.height)
         context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: rect)
+        context.draw(image, in: target.rect)
         context.restoreGState()
     }
 
@@ -100,6 +112,7 @@ struct Artwork: Identifiable {
     let width, height: CGFloat
     let addOutline: Bool
     var inManifest = false
+    var bakedBorder = false
     var angle: CGFloat = 0
     var added: Date = .distantPast
     var category: String { file.contains("/") ? String(file.prefix { $0 != "/" }) : "Unfiled" }
@@ -113,6 +126,21 @@ struct Artwork: Identifiable {
         }
         if item.maximumScale < 1 { item.resize(by: item.maximumScale) }
         item.center = CGPoint(x: sheet.midX, y: sheet.midY)
+        return item
+    }
+
+    // A legacy sheet scaled the border with the image. Keep the ordered length,
+    // rotation and center, and fit the original proportions between fixed strokes.
+    func restoring(_ saved: Placement) -> Placement {
+        guard addOutline, !saved.addOutline else { return saved }
+        var item = saved
+        let length = max(saved.width, saved.height)
+        let scale = max(2 / min(width, height), (length - outlineSpan) / max(width, height))
+        item.width = width * scale + outlineSpan
+        item.height = height * scale + outlineSpan
+        item.addOutline = true
+        item.center = saved.center
+        item.keepInside()
         return item
     }
 }
@@ -161,6 +189,7 @@ final class Library {
             let names = try FileManager.default.contentsOfDirectory(atPath: subfolder.path)
             paths += names.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".png") }.map { group + "/" + $0 }
         }
+        cache.totalCostLimit = 256 * 1024 * 1024
         var items = [Artwork]()
         for file in paths {
             let url = folder.appendingPathComponent(file)
@@ -168,9 +197,13 @@ final class Library {
             let added = dates?.addedToDirectoryDate ?? dates?.creationDate ?? .distantPast
             let layer = layers.first(where: { $0.file == file })
             if let layer, layer.addOutline != true {
-                items.append(Artwork(file: file, name: layer.name, width: layer.width,
-                                     height: layer.height, addOutline: false,
-                                     inManifest: true, angle: layer.angle ?? 0, added: added))
+                let art = Self.readPNG(url).map(withoutCutLine).flatMap(artworkInsideBorder)
+                items.append(Artwork(file: file, name: layer.name,
+                                     width: art.map { CGFloat($0.width) } ?? layer.width,
+                                     height: art.map { CGFloat($0.height) } ?? layer.height,
+                                     addOutline: art != nil, inManifest: true, bakedBorder: true,
+                                     angle: layer.angle ?? 0, added: added))
+                if let art { cache.setObject(art, forKey: file as NSString, cost: art.bytesPerRow * art.height) }
             } else {
                 guard let raw = Self.readPNG(url), let art = trimTransparentEdges(raw) else {
                     throw SheetError("No visible artwork in \(file).")
@@ -188,11 +221,11 @@ final class Library {
         }
         catalog = artwork.filter { $0.category != ".Layouts" }
         categories = Set(catalog.map(\.category)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        initial = layers.filter(\.visible).map {
-            Placement(file: $0.file, x: $0.x, y: $0.y, width: $0.width, height: $0.height,
-                      angle: $0.angle ?? 0, addOutline: $0.addOutline ?? false)
+        initial = layers.filter(\.visible).map { layer in
+            let saved = Placement(file: layer.file, x: layer.x, y: layer.y, width: layer.width, height: layer.height,
+                                  angle: layer.angle ?? 0, addOutline: layer.addOutline ?? false)
+            return items.first { $0.file == layer.file }?.restoring(saved) ?? saved
         }
-        cache.totalCostLimit = 256 * 1024 * 1024
     }
 
     func sortedCatalog(_ order: LibrarySort) -> [Artwork] {
@@ -288,8 +321,15 @@ final class Library {
     func image(_ file: String) -> CGImage? {
         if let cached = cache.object(forKey: file as NSString) { return cached }
         guard let art = artwork.first(where: { $0.file == file }),
-              let original = Self.readPNG(folder.appendingPathComponent(file)),
-              let image = art.addOutline ? trimTransparentEdges(original) : withoutCutLine(original) else { return nil }
+              let original = Self.readPNG(folder.appendingPathComponent(file)) else { return nil }
+        let prepared: CGImage?
+        if art.bakedBorder {
+            let cleaned = withoutCutLine(original)
+            prepared = art.addOutline ? artworkInsideBorder(cleaned) : cleaned
+        } else {
+            prepared = trimTransparentEdges(original)
+        }
+        guard let image = prepared else { return nil }
         cache.setObject(image, forKey: file as NSString, cost: image.bytesPerRow * image.height)
         return image
     }
@@ -316,8 +356,7 @@ final class Library {
             guard let art = artwork.first(where: { $0.file == file }), image(file) != nil else {
                 throw SheetError("Missing \(file). Restore the PNG to this folder and reopen it.")
             }
-            // A saved sheet can predate replacing a baked export with its unstyled artwork.
-            placements[i].addOutline = art.addOutline
+            placements[i] = art.restoring(placements[i])
         }
         return placements
     }

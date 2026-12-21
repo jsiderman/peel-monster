@@ -43,11 +43,13 @@ The default library lives in `~/Library/Application Support/Peel Monster/Library
 
 Use portrait **US Letter** at **100%**. Choose stock, feed and color settings in the macOS print dialog. The app renders 2,550 × 3,300 sRGB pixels into an 8 × 10.35 inch area centered on the page. Printers with wider margins may clip the edges. Try a plain-paper proof and measure a sticker before using special stock.
 
-The black line is printed for an optical cutter. Peel Monster produces a raster sheet, with no vector paths or machine-specific registration marks. Check your cutter’s requirements. A warning before printing flags overlapping stickers or artwork outside the print area.
+The finished size includes a white border of about **⅛ inch** and a black cut line of about **0.24 mm**. The app draws them at the final size, so they stay 40 and 3 print pixels wide as you resize the design. The black line is printed for an optical cutter. Peel Monster produces a raster sheet, with no vector paths or machine-specific registration marks. Check your cutter’s requirements. A warning before printing flags overlapping stickers or artwork outside the print area.
 
 ### Coming from Photoshop?
 
-The optional [export script](Export%20Stickers.jsx) is for 2,550 × 3,300 pixel, 8-bit RGB documents with one sticker per layer and existing borders. In Photoshop, open a copy and run **File → Scripts → Browse**. Choose the script and an output location, then open the new folder in Peel Monster. The export includes hidden layers in the library and uses visible layers for the initial sheet. Check layer effects and resolution before printing. For new designs, the original transparent PNG usually gives you more control.
+The optional [export script](Export%20Stickers.jsx) is for 2,550 × 3,300 pixel, 8-bit RGB documents with one sticker per layer and existing borders. In Photoshop, open a copy and run **File → Scripts → Browse**. Choose the script and an output location, then open the new folder in Peel Monster. The export includes hidden layers in the library and uses visible layers for the initial sheet.
+
+Peel Monster tries to separate the outer black line and adjoining white border from the artwork in memory. It preserves the longer side and rotation of each sticker. The shorter side can change to keep the art proportional, so check the spacing on older sheets. If the margin can’t be separated, the app keeps the existing silhouette and replaces only the black line. Use an original transparent PNG if white details in your design blend into the border.
 
 ## Under the hood
 

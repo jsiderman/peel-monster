@@ -84,6 +84,45 @@ func withoutCutLine(_ image: CGImage) -> CGImage {
     }
 }
 
+// Older sheet exports have both strokes flattened over transparency. Once the
+// outer ink is gone, peel only the white connected to the outside. The white
+// inside a design (and off-white colors anywhere) belongs to the artwork.
+func artworkInsideBorder(_ cleaned: CGImage) -> CGImage? {
+    let w = cleaned.width, h = cleaned.height
+    let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.draw(cleaned, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+    var visited = [Bool](repeating: false, count: w * h)
+    var stack = [Int]()
+    var removedWhite = false
+    func visit(_ i: Int) {
+        guard !visited[i] else { return }
+        visited[i] = true
+        let p = pixels + i * 4
+        guard p[0] == p[1], p[1] == p[2] else { return }
+        if p[3] == 255 {
+            guard p[0] == 255 else { return }
+            removedWhite = true
+        }
+        p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 0
+        stack.append(i)
+    }
+    for x in 0..<w { visit(x); visit((h - 1) * w + x) }
+    for y in 0..<h { visit(y * w); visit(y * w + w - 1) }
+    while let i = stack.popLast() {
+        if i >= w { visit(i - w) }
+        if i < w * (h - 1) { visit(i + w) }
+        if i % w != 0 { visit(i - 1) }
+        if i % w != w - 1 { visit(i + 1) }
+    }
+    // Fall back to the original silhouette for all-white or unbordered exports.
+    guard removedWhite, let art = trimTransparentEdges(context.makeImage()!),
+          art.width < w - 2 * cutWidth, art.height < h - 2 * cutWidth else { return nil }
+    return art
+}
+
 // The cut line runs inward from the existing silhouette, preserving its alpha.
 func withCutLine(_ image: CGImage, width: Int, height: Int) -> CGImage {
     traceExterior(image, width: width, height: height) { rgba, w, outside, inside in

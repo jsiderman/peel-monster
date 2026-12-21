@@ -67,6 +67,7 @@ struct Check {
         try checkNewArtwork(folder)
         try checkUnstyledLayer(folder, png)
         try checkPhotoshopStroke(folder)
+        try checkFixedBorders(folder)
         try checkPacking(image)
         try checkCatalog(folder, png)
         try checkStarter(folder)
@@ -136,16 +137,67 @@ struct Check {
             item.center = CGPoint(x: 300, y: 300)
             let rendered = try library.render([item])
             let left = Int(item.bounds.minX.rounded()), top = Int(item.bounds.minY.rounded())
-            for n in 0..<10 {
-                precondition(rgb(rendered, left + n, 300) == (n < 3 ? 0 : 0xffffff))
-                precondition(rgb(rendered, 300, top + n) == (n < 3 ? 0 : 0xffffff))
+            // Fractional placements may snap by one pixel. Require exactly three
+            // solid black pixels, with no gray resampling on either edge.
+            for line in [(-2...9).map { rgb(rendered, left + $0, 300) },
+                         (-2...9).map { rgb(rendered, 300, top + $0) }] {
+                let start = line.firstIndex(of: 0)!
+                precondition((1...3).contains(start))
+                for i in line.indices {
+                    precondition(line[i] == ((start..<start + 3).contains(i) ? 0 : 0xffffff))
+                }
             }
             precondition(rgb(rendered, 300, 300) == 0)
             let cut = library.sticker(item)!
             precondition(rgba(cut, 0, 0) == 0)
             // No cutter line around a hole in the middle of the white border.
-            precondition(rgb(rendered, left + Int(32 * factor) + 1, 300) == 0xffffff)
+            precondition(rgb(rendered, left + 33, 300) == 0xffffff)
         }
+    }
+
+    @MainActor
+    static func checkFixedBorders(_ folder: URL) throws {
+        let dir = folder.appendingPathComponent("Borders")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        let image = bitmap(692, 452)
+        image.setFillColor(gray: 0, alpha: 1)
+        image.fill(CGRect(x: 0, y: 0, width: 692, height: 452))
+        image.setFillColor(gray: 1, alpha: 1)
+        image.fill(CGRect(x: 3, y: 3, width: 686, height: 446))
+        image.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        image.fill(CGRect(x: 46, y: 46, width: 600, height: 360))
+        image.setFillColor(gray: 1, alpha: 1)
+        image.fill(CGRect(x: 316, y: 196, width: 60, height: 60))
+        let png = NSBitmapImageRep(cgImage: image.makeImage()!).representation(using: .png, properties: [:])!
+        try png.write(to: dir.appendingPathComponent("Card.png"))
+        let layer = """
+        [{"file":"Card.png","name":"Card","x":100,"y":100,"width":692,"height":452,"visible":true}]
+        """
+        try Data(layer.utf8).write(to: dir.appendingPathComponent("Sheet.json"))
+        let lib = try Library(folder: dir)
+        let old = Placement(file: "Card.png", x: 400, y: 400, width: 346, height: 226, angle: 90)
+        try lib.save([old])
+        let saved = try lib.load()[0]
+        precondition(saved.center == old.center && saved.angle == old.angle && saved.width == old.width)
+        for var item in [saved, lib.initial[0], lib.catalog[0].centered()] {
+            for inches in [2.0, 4.0, 3.0, 2.0] {
+                item.setInches(inches, horizontal: item.angle == 0)
+                let sticker = lib.sticker(item)!
+                for i in 0...43 {
+                    let expected = i < 3 ? 0x000000ff : (i < 43 ? 0xffffffff : 0xff0000ff)
+                    precondition(rgba(sticker, i, sticker.height / 2) == expected, "side border at \(inches) inches")
+                    precondition(rgba(sticker, sticker.width / 2, i) == expected, "top border at \(inches) inches")
+                    precondition(rgba(sticker, sticker.width - 1 - i, sticker.height / 2) == expected)
+                    precondition(rgba(sticker, sticker.width / 2, sticker.height - 1 - i) == expected)
+                }
+                precondition(rgba(sticker, sticker.width / 2, sticker.height / 2) == 0xffffffff)
+                precondition(abs(item.artworkWidth / item.artworkHeight - 600.0 / 360) < 0.0001)
+                precondition(abs(item.width / pixelsPerInch - inches) < 0.0001)
+            }
+        }
+        try lib.save([saved])
+        let reloaded = try lib.load()
+        precondition(reloaded == [saved])
     }
 
     @MainActor
