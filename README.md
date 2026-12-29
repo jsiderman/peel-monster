@@ -2,7 +2,9 @@
 
 **Turn transparent PNGs into a printable sticker sheet on your Mac.** Set finished sizes in inches, arrange the stickers by hand or let the app rotate them into place, then print or save a PDF. Everything runs locally.
 
-![Peel Monster with seven sample stickers on a Letter sheet, the library on the left and finished sizes on the right](Docs/workspace.png)
+Designed for **US Letter** paper and cutters that scan a printed black outline. The PDF contains a raster image. Check whether your cutter needs vector paths or its own registration marks before printing.
+
+![Peel Monster with seven sample stickers on a Letter sheet, the library on the left and finished sizes on the right](Docs/peel-monster-mac.png)
 
 I built this for [Printing Monster](https://printing-monster.com/). I kept opening the same Photoshop file to resize a handful of stickers, move them around and print. The fiddly part was finding room for one more sticker without letting two black cut lines touch.
 
@@ -24,12 +26,13 @@ The script compiles for your Mac and signs the local build ad hoc. There are no 
 3. Click **Fill with Copies**. On this example sheet the app fits eight UFOs. A regular grid holds six.
 4. Choose **Export PDF** (⇧⌘E) for a one-page proof without using paper. To get the starter layout back, open the **…** menu in the toolbar and choose **Restore Original Layout**.
 
-![Six upright UFO stickers on a grid and eight rotated copies of the same size on the same paper](Docs/packing.png)
+![Six upright UFO stickers on a grid and eight rotated copies of the same size on the same paper](Docs/six-vs-eight.png)
 
 ## Use your own designs
 
 - **Add PNGs** copies artwork into the current library. Use transparent backgrounds and leave off the white border and cut line. An opaque background makes a rectangular sticker.
-- Select a sticker to enter its size, rotate it or duplicate it with **⌘D**. Drag a corner to resize. Nudge with the arrow keys or hold Shift for larger steps. At an angle, the inspector measures the rotated selection box.
+- Select a sticker to enter its size, rotate it or duplicate it with **⌘D**. Enter measurements as decimals using your Mac’s decimal separator. For 2½ inches, enter `2.5` or `2,5` depending on your region.
+- Drag a corner to resize. Nudge with the arrow keys or hold Shift for larger steps. At an angle, the inspector measures the rotated selection box.
 - **Auto Arrange** tries different rotations and orders while preserving each sticker’s size. If the whole batch won't fit, you can review the proposed sheet and choose whether to leave anything off. **⌘Z** undoes changes.
 - **Fill with Copies** rearranges the sheet and tries to fit more copies of the selected design. Results depend on the shapes and sizes. The search can miss a tighter layout.
 
@@ -49,7 +52,7 @@ The longer finished side stays fixed. The artwork scales proportionally, so the 
 
 The default library lives in `~/Library/Application Support/Peel Monster/Library/`. Choose **Library → … → Show Library in Finder** to see the files. A library can contain loose PNGs and one level of category folders. New imports go into **Imports** when viewing **All categories**. Favorites are saved per library on this Mac. The default white border applies to new stickers across your libraries.
 
-**File → Open Library** uses a folder in place. The app saves the layout there as `Working Sheet.stickers`. Moving a sticker moves its PNG. Renaming a category renames the entire folder, including any other files in it. Use a copy if you want to keep originals untouched. **File → Open Default Library** switches back. No artwork is uploaded.
+**File → Open Library** uses a writable folder in place. The app saves the layout there as `Working Sheet.stickers`. Moving a sticker moves its PNG. Renaming a category renames the entire folder, including any other files in it. Use a copy if you want to keep originals untouched. **File → Open Default Library** switches back. No artwork is uploaded.
 
 ### Printing and cutting
 
@@ -57,11 +60,11 @@ Use portrait **US Letter** at **100%**. Choose stock, feed and color settings in
 
 The status below the page checks the actual outlines. Click **Check spacing** to step through stickers that are less than 0.025 inch apart or extend off the sheet. Print and PDF export both run this check again.
 
-The printed black line is for an optical cutter. Peel Monster produces a raster sheet, with no vector paths or machine-specific registration marks. Check your cutter’s requirements. A zero-width white border puts the black line directly against the design, which can make it harder for a scanner to distinguish.
+A zero-width white border puts the black line directly against the design, which can make it harder for a scanner to distinguish.
 
 ### Coming from Photoshop?
 
-The optional [export script](Export%20Stickers.jsx) is for 2,550 × 3,300 pixel, 8-bit RGB documents with one sticker per layer and existing borders. In Photoshop, open a copy and run **File → Scripts → Browse**. Choose the script and an output location, then open the new folder in Peel Monster. The export includes hidden layers in the library and uses visible layers for the initial sheet.
+The optional [export script](Export%20Stickers.jsx) is for 2,550 × 3,300 pixel, 8-bit RGB documents with one sticker per layer and existing borders. In Peel Monster, choose **Help → Show Photoshop Export Script in Finder**. In Photoshop, open a copy of the document and run **File → Scripts → Browse**. Choose the script and an output location, then open the new folder in Peel Monster. The export includes hidden layers in the library and uses visible layers for the initial sheet.
 
 Peel Monster tries to separate the outer black line and adjoining white border from the artwork in memory. It preserves the longer side and rotation of each sticker. The shorter side can change to keep the art proportional, so check the spacing on older sheets. If the margin can’t be separated, the app keeps the existing silhouette and replaces only the black line. Use an original transparent PNG if white details in your design blend into the border.
 
