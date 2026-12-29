@@ -130,7 +130,7 @@ func packSheet(_ items: [Placement], images: [String: CGImage], fillWith: UUID? 
         try Task.checkCancellation()
         if let same = items[..<i].firstIndex(where: {
             $0.file == item.file && $0.width == item.width && $0.height == item.height &&
-            $0.angle == item.angle && $0.addOutline == item.addOutline
+            $0.angle == item.angle && $0.outlineSpan == item.outlineSpan
         }) {
             options.append(options[same])
             continue
@@ -152,7 +152,7 @@ func packSheet(_ items: [Placement], images: [String: CGImage], fillWith: UUID? 
     let fill = items.firstIndex { $0.id == fillWith }
     var best = Board()
     var seed: UInt64 = 347
-    let sameDesign = items.allSatisfy { $0.file == items[0].file && $0.rect == items[0].rect && $0.addOutline == items[0].addOutline }
+    let sameDesign = items.allSatisfy { $0.file == items[0].file && $0.rect == items[0].rect && $0.outlineSpan == items[0].outlineSpan }
     let trials = items.count == 1 && fill == nil ? 1 : 24
     for trial in 0...trials {
         try Task.checkCancellation()

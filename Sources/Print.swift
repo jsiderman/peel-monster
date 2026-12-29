@@ -39,6 +39,18 @@ final class SheetPrintView: NSView {
 }
 
 @MainActor
+func sheetPDF(_ image: CGImage) throws -> Data {
+    let view = SheetPrintView(image: image)
+    let data = view.dataWithPDF(inside: view.bounds)
+    guard let provider = CGDataProvider(data: data as CFData),
+          let pdf = CGPDFDocument(provider), pdf.numberOfPages == 1,
+          pdf.page(at: 1)?.getBoxRect(.mediaBox) == letter else {
+        throw SheetError("Couldn’t create a US Letter PDF of this sheet.")
+    }
+    return data
+}
+
+@MainActor
 func printSheet(_ image: CGImage) {
     let info = NSPrintInfo.shared.copy() as! NSPrintInfo
     info.paperName = NSPrinter.PaperName(rawValue: "na-letter")

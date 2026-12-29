@@ -28,8 +28,9 @@ func trimTransparentEdges(_ image: CGImage) -> CGImage? {
     }
 }
 
-private let cutWidth = 3, border = 40, inset = border + cutWidth
-let outlineSpan = CGFloat(2 * inset)
+let cutWidth = 3
+let defaultBorder = 40
+let borderRange = 0...80
 
 // A transparent rim lets us trace even flat edges that touch the PNG bounds.
 // Only visit transitions from the exterior, never holes within the design.
@@ -151,7 +152,7 @@ func withCutLine(_ image: CGImage, width: Int, height: Int) -> CGImage {
 }
 
 // Squared Euclidean distances, capped just beyond the cut line.
-private func distances(_ mask: CGContext) -> [Int16] {
+private func distances(_ mask: CGContext, inset: Int) -> [Int16] {
     let w = mask.width, h = mask.height
     let alpha = mask.data!.assumingMemoryBound(to: UInt8.self)
     let far = Int16((inset + 1) * (inset + 1))
@@ -184,8 +185,9 @@ private func distances(_ mask: CGContext) -> [Int16] {
     return field
 }
 
-func outlinedSticker(_ image: CGImage, width w: Int, height h: Int) -> CGImage {
-    var field = distances(alphaMask(image, width: w, height: h, inset: inset))
+func outlinedSticker(_ image: CGImage, width w: Int, height h: Int, border: Int) -> CGImage {
+    let inset = border + cutWidth
+    var field = distances(alphaMask(image, width: w, height: h, inset: inset), inset: inset)
     // Mark only the outside. Unreachable islands stay white, with no internal cuts.
     var outside = [Int]()
     func visit(_ i: Int) {

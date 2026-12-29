@@ -10,6 +10,13 @@ struct Placement: Codable, Equatable, Identifiable {
     var x, y, width, height: CGFloat
     var angle: CGFloat = 0
     var addOutline = false
+    // Sheets saved before adjustable borders omit this value.
+    var borderOverride: Int?
+    var borderPixels: Int {
+        guard let borderOverride, borderRange.contains(borderOverride) else { return defaultBorder }
+        return borderOverride
+    }
+    var outlineSpan: CGFloat { addOutline ? CGFloat(2 * (cutWidth + borderPixels)) : 0 }
 
     var center: CGPoint {
         get { CGPoint(x: x + width / 2, y: y + height / 2) }
@@ -24,12 +31,12 @@ struct Placement: Codable, Equatable, Identifiable {
 
     var rect: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
     var bounds: CGRect { rect.applying(transform) }
-    var artworkWidth: CGFloat { width - (addOutline ? outlineSpan : 0) }
-    var artworkHeight: CGFloat { height - (addOutline ? outlineSpan : 0) }
+    var artworkWidth: CGFloat { width - outlineSpan }
+    var artworkHeight: CGFloat { height - outlineSpan }
 
     // Only scale the art. New cut lines must remain three pixels wide.
     var outlineProjection: CGFloat {
-        addOutline ? outlineSpan * (abs(transform.a) + abs(transform.b)) : 0
+        outlineSpan * (abs(transform.a) + abs(transform.b))
     }
     var maximumScale: CGFloat {
         let edge = outlineProjection
@@ -47,6 +54,26 @@ struct Placement: Codable, Equatable, Identifiable {
     mutating func setInches(_ inches: CGFloat, horizontal: Bool) {
         let current = horizontal ? bounds.width : bounds.height
         resize(by: (inches * pixelsPerInch - outlineProjection) / (current - outlineProjection))
+    }
+
+    mutating func setBorder(_ pixels: Int) throws {
+        guard addOutline else { throw SheetError("This sticker’s border is part of the original artwork.") }
+        guard borderRange.contains(pixels) else { throw SheetError("Choose a border from 0 to ¼ inch.") }
+        guard pixels != borderPixels else { return }
+        var next = self
+        next.borderOverride = pixels == defaultBorder ? nil : pixels
+        // Keep the finished long side exact and fit the artwork proportionally inside.
+        let length = max(width, height) - next.outlineSpan
+        let short = length * (min(artworkWidth, artworkHeight) / max(artworkWidth, artworkHeight))
+        guard short >= 2 else { throw SheetError("Choose a narrower border or a larger sticker.") }
+        if width >= height { next.height = short + next.outlineSpan }
+        else { next.width = short + next.outlineSpan }
+        guard next.bounds.width <= sheet.width + 0.001, next.bounds.height <= sheet.height + 0.001 else {
+            throw SheetError("That border won’t fit on the sheet at this angle.")
+        }
+        next.center = center
+        next.keepInside()
+        self = next
     }
 
     mutating func keepInside() {
@@ -117,10 +144,12 @@ struct Artwork: Identifiable {
     var added: Date = .distantPast
     var category: String { file.contains("/") ? String(file.prefix { $0 != "/" }) : "Unfiled" }
 
-    func centered() -> Placement {
-        let edge = addOutline ? outlineSpan : 0
-        var item = Placement(file: file, x: 0, y: 0, width: width + edge, height: height + edge,
-                             angle: angle, addOutline: addOutline)
+    func centered(border: Int = defaultBorder) -> Placement {
+        var item = Placement(file: file, x: 0, y: 0, width: width, height: height,
+                             angle: angle, addOutline: addOutline,
+                             borderOverride: addOutline && border != defaultBorder ? border : nil)
+        item.width += item.outlineSpan
+        item.height += item.outlineSpan
         if addOutline || file.contains("/") {
             item.setInches(3, horizontal: item.bounds.width >= item.bounds.height)
         }
@@ -134,11 +163,12 @@ struct Artwork: Identifiable {
     func restoring(_ saved: Placement) -> Placement {
         guard addOutline, !saved.addOutline else { return saved }
         var item = saved
+        item.addOutline = true
+        let outlineSpan = item.outlineSpan
         let length = max(saved.width, saved.height)
         let scale = max(2 / min(width, height), (length - outlineSpan) / max(width, height))
         item.width = width * scale + outlineSpan
         item.height = height * scale + outlineSpan
-        item.addOutline = true
         item.center = saved.center
         item.keepInside()
         return item
@@ -174,20 +204,30 @@ final class Library {
 
     init(folder: URL) throws {
         self.folder = folder
-        let files = try FileManager.default.contentsOfDirectory(at: folder,
-            includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        func contents(_ url: URL) throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isSymbolicLinkKey, .isPackageKey],
+                                                        options: .skipsHiddenFiles).filter {
+                let properties = try $0.resourceValues(forKeys: [.isSymbolicLinkKey, .isPackageKey])
+                return properties.isSymbolicLink != true && properties.isPackage != true
+            }
+        }
+        func pngs(_ files: [URL]) -> [String] {
+            files.filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "png" }.map(\.lastPathComponent)
+        }
+        let files = try contents(folder)
         var layers = [ExportLayer]()
         if let manifest = files.first(where: { $0.lastPathComponent == "Sheet.json" }) {
             layers = try Self.decodeLayers(Data(contentsOf: manifest))
         }
         // Layout-only PNGs keep the exact Photoshop pixels of saved copies out of the gallery.
-        var paths = files.filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "png" }.map(\.lastPathComponent)
-        let groups = files.filter { $0.hasDirectoryPath && $0.pathExtension != "app" }.map(\.lastPathComponent)
+        var paths = pngs(files)
+        let groups = files.filter { $0.hasDirectoryPath && $0.lastPathComponent != "Working Sheet.stickers" }
+            .map(\.lastPathComponent)
         for group in groups + [".Layouts"] {
             let subfolder = folder.appendingPathComponent(group)
-            guard FileManager.default.fileExists(atPath: subfolder.path) else { continue }
-            let names = try FileManager.default.contentsOfDirectory(atPath: subfolder.path)
-            paths += names.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".png") }.map { group + "/" + $0 }
+            guard FileManager.default.fileExists(atPath: subfolder.path),
+                  try subfolder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { continue }
+            paths += pngs(try contents(subfolder)).map { group + "/" + $0 }
         }
         cache.totalCostLimit = 256 * 1024 * 1024
         var items = [Artwork]()
@@ -220,7 +260,7 @@ final class Library {
             return first.localizedStandardCompare(second) == .orderedAscending
         }
         catalog = artwork.filter { $0.category != ".Layouts" }
-        categories = Set(catalog.map(\.category)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        categories = Set(groups + catalog.map(\.category)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         initial = layers.filter(\.visible).map { layer in
             let saved = Placement(file: layer.file, x: layer.x, y: layer.y, width: layer.width, height: layer.height,
                                   angle: layer.angle ?? 0, addOutline: layer.addOutline ?? false)
@@ -242,6 +282,63 @@ final class Library {
         return catalog.first { $0.inManifest && $0.name == art.name }
     }
 
+    // Only real, immediate subfolders are categories. Recheck before writes in
+    // case a folder was replaced by a link while the library was open.
+    func categoryFolder(_ name: String) throws -> URL {
+        if name == "Unfiled" { return folder }
+        guard categories.contains(name) || name == "Imports" else { throw SheetError("Choose an existing category.") }
+        let url = folder.appendingPathComponent(name)
+        if name == "Imports", !FileManager.default.fileExists(atPath: url.path) { return url }
+        let properties = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey])
+        guard properties.isDirectory == true, properties.isSymbolicLink != true, properties.isPackage != true else {
+            throw SheetError("This category is no longer a regular folder. Reopen the library.")
+        }
+        return url
+    }
+
+    private func categoryName(_ proposed: String, replacing old: String? = nil) throws -> String {
+        let name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reserved = ["unfiled", "all categories", "favorites", "sheet.json", "working sheet.stickers"]
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil, !reserved.contains(name.lowercased()),
+              !["app", "bundle", "framework"].contains((name as NSString).pathExtension.lowercased()) else {
+            throw SheetError("Choose a different folder name. Avoid reserved names, leading dots, slashes and colons.")
+        }
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        guard !files.contains(where: { $0 != old && $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw SheetError("That name is already in use in this library.")
+        }
+        return name
+    }
+
+    func createCategory(_ name: String) throws -> Library {
+        let url = folder.appendingPathComponent(try categoryName(name))
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        return try Library(folder: folder)
+    }
+
+    func renameCategory(_ category: String, to name: String, placements: [Placement]) throws
+        -> (library: Library, placements: [Placement]) {
+        guard category != "Unfiled", categories.contains(category) else { throw SheetError("Choose a category folder.") }
+        _ = try categoryFolder(category)
+        let next = try categoryName(name, replacing: category)
+        guard category != next else { return (self, placements) }
+        let result = try relocate(category, to: next, placements: placements)
+        return (result.library, result.placements)
+    }
+
+    func move(_ art: Artwork, to category: String, placements: [Placement]) throws
+        -> (library: Library, placements: [Placement], renamed: Artwork) {
+        guard category == "Unfiled" || categories.contains(category) else { throw SheetError("Choose a category folder.") }
+        _ = try categoryFolder(category)
+        let file = (category == "Unfiled" ? "" : category + "/") + (art.file as NSString).lastPathComponent
+        guard file != art.file else { return (self, placements, art) }
+        guard !catalog.contains(where: { $0.file.caseInsensitiveCompare(file) == .orderedSame }) else {
+            throw SheetError("That category already has a PNG with this filename. Rename the sticker first.")
+        }
+        return try relocate(art, to: file, placements: placements)
+    }
+
     func rename(_ art: Artwork, to proposed: String, placements: [Placement], restoring: Artwork? = nil)
         throws -> (library: Library, placements: [Placement], renamed: Artwork) {
         var name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -257,27 +354,46 @@ final class Library {
         let source = folder.appendingPathComponent(art.file)
         let directory = (art.file as NSString).deletingLastPathComponent
         let file = restoring?.file ?? (directory.isEmpty ? "" : directory + "/") + name + "." + source.pathExtension
-        let destination = folder.appendingPathComponent(file)
         guard !catalog.contains(where: {
             $0.file != art.file && ($0.name.caseInsensitiveCompare(name) == .orderedSame ||
                                    $0.file.caseInsensitiveCompare(file) == .orderedSame)
         }) else { throw SheetError("A sticker with this name already exists. Choose another name.") }
+        return try relocate(art, to: file, placements: placements, name: name)
+    }
 
+    private func relocate(_ art: Artwork, to file: String, placements: [Placement], name: String? = nil) throws
+        -> (library: Library, placements: [Placement], renamed: Artwork) {
+        guard catalog.contains(where: { $0.file == art.file }) else { throw SheetError("Choose a sticker in the library.") }
+        _ = try categoryFolder(art.category)
+        let result = try relocate(art.file, to: file, placements: placements, sticker: art, name: name)
+        return (result.library, result.placements, result.renamed!)
+    }
+
+    // Keep the PNGs, original layout and every working copy in sync for both
+    // individual files and entire folders. Only an explicit rename changes labels.
+    private func relocate(_ old: String, to new: String, placements: [Placement], sticker: Artwork? = nil, name: String? = nil)
+        throws -> (library: Library, placements: [Placement], renamed: Artwork?) {
+        func remap(_ path: String) -> String {
+            if sticker != nil { return path == old ? new : path }
+            return path.hasPrefix(old + "/") ? new + path.dropFirst(old.count) : path
+        }
+        let source = folder.appendingPathComponent(old)
+        let destination = folder.appendingPathComponent(new)
         var updated = placements
-        for i in updated.indices where updated[i].file == art.file { updated[i].file = file }
+        for i in updated.indices { updated[i].file = remap(updated[i].file) }
         let manifest = folder.appendingPathComponent("Sheet.json")
-        let original = art.inManifest ? try Data(contentsOf: manifest) : nil
         let manager = FileManager.default
-        if file != art.file { try manager.moveItem(at: source, to: destination) }
+        let inManifest = sticker?.inManifest ?? catalog.contains { $0.category == old && $0.inManifest }
+        let original = inManifest ? try Data(contentsOf: manifest) : nil
+        if old != new { try manager.moveItem(at: source, to: destination) }
         var wroteManifest = false
         do {
             if let original {
                 var layers = try Self.decodeLayers(original)
                 for i in layers.indices {
-                    if layers[i].file == art.file {
-                        layers[i].file = file
-                        layers[i].name = name
-                    } else if layers[i].file.hasPrefix(".Layouts/") && layers[i].name == art.name {
+                    let path = layers[i].file
+                    layers[i].file = remap(path)
+                    if let name, path == old || (path.hasPrefix(".Layouts/") && layers[i].name == sticker?.name) {
                         layers[i].name = name
                     }
                 }
@@ -287,13 +403,15 @@ final class Library {
                 wroteManifest = true
             }
             let next = try Library(folder: folder)
-            guard let renamed = next.catalog.first(where: { $0.file == file }),
-                  renamed.addOutline == art.addOutline else { throw SheetError("Couldn’t reload the renamed sticker.") }
+            let renamed = next.catalog.first { $0.file == new }
+            guard sticker != nil ? renamed?.addOutline == sticker?.addOutline : next.categories.contains(new) else {
+                throw SheetError("Couldn’t reload the updated library.")
+            }
             if updated != placements { try next.save(updated) }
             return (next, updated, renamed)
         } catch {
             // The working sheet is written atomically last. Roll back earlier changes on failure.
-            if file != art.file { try manager.moveItem(at: destination, to: source) }
+            if old != new { try manager.moveItem(at: destination, to: source) }
             if wroteManifest { try original?.write(to: manifest, options: .atomic) }
             throw error
         }
@@ -335,12 +453,12 @@ final class Library {
     }
 
     func sticker(_ item: Placement) -> CGImage? {
-        let minimum = item.addOutline ? Int(outlineSpan) + 2 : 1
+        let minimum = item.addOutline ? Int(item.outlineSpan) + 2 : 1
         let width = max(minimum, Int(item.width.rounded())), height = max(minimum, Int(item.height.rounded()))
-        let key = "\(item.file)/\(width)x\(height)" as NSString
+        let key = "\(item.file)/\(width)x\(height)/\(item.outlineSpan)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard let original = image(item.file) else { return nil }
-        let image = item.addOutline ? outlinedSticker(original, width: width, height: height)
+        let image = item.addOutline ? outlinedSticker(original, width: width, height: height, border: item.borderPixels)
                                     : withCutLine(original, width: width, height: height)
         cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
         return image

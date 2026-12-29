@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum LibraryFilter: String, CaseIterable {
+    case all = "All"
+    case favorites = "Favorites"
+    case onSheet = "On sheet"
+}
+
 @MainActor
 final class Editor: ObservableObject {
     @Published var library: Library?
@@ -8,19 +14,106 @@ final class Editor: ObservableObject {
     @Published var error: String?
     @Published var search = ""
     @Published var category = ""
+    @Published var filter = LibraryFilter.all
+    @Published private(set) var favorites = Set<String>()
+    @Published private(set) var conflicts: Set<UUID>?
+    @Published var newBorder: Int {
+        didSet { preferences.set(newBorder, forKey: "newBorder") }
+    }
     @Published var renaming: Artwork?
     @Published var packing: Task<[Placement], Error>?
     @Published var unsaved = false
     // After closing a fit preview, macOS can briefly have no key window.
     weak var undoManager: UndoManager?
 
+    private let preferences: UserDefaults
+
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        let stored = preferences.object(forKey: "newBorder") as? Int ?? defaultBorder
+        newBorder = borderRange.contains(stored) ? stored : defaultBorder
+    }
+
+    private func favoriteKey(_ library: Library) -> String { "favorites-" + library.folder.path }
+
+    private func saveFavorites(_ files: Set<String>) {
+        guard let library else { return }
+        favorites = files
+        preferences.set(files.sorted(), forKey: favoriteKey(library))
+    }
+
+    private func updateFavorite(_ art: Artwork, to renamed: Artwork) {
+        if favorites.contains(art.file) {
+            saveFavorites(favorites.subtracting([art.file]).union([renamed.file]))
+        }
+    }
+
+    func toggleFavorite(_ art: Artwork) {
+        saveFavorites(favorites.symmetricDifference([art.file]))
+    }
+
     var selected: Placement? { items.first { $0.id == selection } }
+
     func artwork(sortedBy order: LibrarySort) -> [Artwork] {
         guard let library else { return [] }
-        return library.sortedCatalog(order).filter {
-            (category.isEmpty || category == $0.category) &&
-            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        var onSheet = Set(items.map(\.file))
+        if filter == .onSheet {
+            for art in library.artwork where art.category == ".Layouts" && onSheet.contains(art.file) {
+                if let entry = library.catalogEntry(for: art) { onSheet.insert(entry.file) }
+            }
         }
+        return library.sortedCatalog(order).filter { art in
+            guard category.isEmpty || category == art.category,
+                  query.isEmpty || art.name.localizedCaseInsensitiveContains(query) else { return false }
+            switch filter {
+            case .all: return true
+            case .favorites: return favorites.contains(art.file)
+            case .onSheet: return onSheet.contains(art.file)
+            }
+        }
+    }
+
+    func createCategory(_ name: String) throws {
+        guard let library else { return }
+        self.library = try library.createCategory(name)
+        category = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        filter = .all
+        search = ""
+    }
+
+    func renameCategory(_ old: String, to proposed: String) throws {
+        guard let library else { return }
+        let name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard old != name else { return }
+        let result = try library.renameCategory(old, to: name, placements: items)
+        self.library = result.library
+        items = result.placements
+        if category == old { category = name }
+        saveFavorites(Set(favorites.map { $0.hasPrefix(old + "/") ? name + $0.dropFirst(old.count) : $0 }))
+        registerLibraryUndo("Rename Category") { try $0.renameCategory(name, to: old) }
+    }
+
+    func move(_ art: Artwork, to destination: String) throws {
+        guard let library, destination != art.category else { return }
+        let result = try library.move(art, to: destination, placements: items)
+        self.library = result.library
+        items = result.placements
+        if !result.library.categories.contains(category) { category = "" }
+        let moved = result.renamed
+        updateFavorite(art, to: moved)
+        registerLibraryUndo("Move Sticker") { try $0.move(moved, to: art.category) }
+    }
+
+    private func registerLibraryUndo(_ title: String, _ action: @escaping @MainActor (Editor) throws -> Void) {
+        undoManager?.registerUndo(withTarget: self) { editor in
+            do { try action(editor) }
+            catch {
+                editor.undoManager?.removeAllActions(withTarget: editor)
+                editor.error = error.localizedDescription
+            }
+        }
+        undoManager?.setActionName(title)
     }
 
     func rename(_ art: Artwork, to name: String, restoring: Artwork? = nil) throws {
@@ -31,19 +124,13 @@ final class Editor: ObservableObject {
         self.library = result.library
         items = result.placements
         if !search.isEmpty && !renamed.name.localizedCaseInsensitiveContains(search) { search = "" }
+        updateFavorite(art, to: renamed)
         // Restore the exact old path on undo, including Photoshop's numbered filenames.
-        undoManager?.registerUndo(withTarget: self) { editor in
-            do { try editor.rename(renamed, to: art.name, restoring: art) }
-            catch {
-                editor.undoManager?.removeAllActions(withTarget: editor)
-                editor.error = error.localizedDescription
-            }
-        }
-        undoManager?.setActionName("Rename Sticker")
+        registerLibraryUndo("Rename Sticker") { try $0.rename(renamed, to: art.name, restoring: art) }
     }
 
     func loadLibrary() {
-        if let recent = UserDefaults.standard.url(forKey: "lastStickerFolder"),
+        if let recent = preferences.url(forKey: "lastStickerFolder"),
            FileManager.default.fileExists(atPath: recent.path) { open(recent); return }
         openDefaultLibrary()
     }
@@ -80,10 +167,12 @@ final class Editor: ObservableObject {
             selection = nil
             search = ""
             category = ""
+            filter = .all
+            favorites = Set(preferences.stringArray(forKey: favoriteKey(next)) ?? [])
             library = next
             items = layout
             unsaved = false
-            UserDefaults.standard.set(url, forKey: "lastStickerFolder")
+            preferences.set(url, forKey: "lastStickerFolder")
         } catch { self.error = error.localizedDescription }
     }
 
@@ -91,7 +180,6 @@ final class Editor: ObservableObject {
         guard let library else { return }
         let folder = library.folder
         let group = category.isEmpty ? "Imports" : category
-        let target = group == "Unfiled" ? folder : folder.appendingPathComponent(group)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png]
         panel.allowsMultipleSelection = true
@@ -99,6 +187,7 @@ final class Editor: ObservableObject {
         panel.prompt = "Add to Library"
         guard panel.runModal() == .OK else { return }
         do {
+            let target = try library.categoryFolder(group)
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
             for url in panel.urls {
                 let destination = target.appendingPathComponent(url.lastPathComponent)
@@ -113,6 +202,7 @@ final class Editor: ObservableObject {
         } catch { self.error = error.localizedDescription }
         do {
             self.library = try Library(folder: folder)
+            filter = .all
             search = ""
         } catch { self.error = error.localizedDescription }
     }
@@ -137,8 +227,8 @@ final class Editor: ObservableObject {
     }
 
     func add(_ art: Artwork) {
-        NSApp.keyWindow?.makeFirstResponder(nil)
-        insert(art.centered())
+        NSApp?.keyWindow?.makeFirstResponder(nil)
+        insert(art.centered(border: newBorder))
     }
 
     private func insert(_ sticker: Placement) {
@@ -152,7 +242,7 @@ final class Editor: ObservableObject {
     }
 
     func duplicate() {
-        NSApp.keyWindow?.makeFirstResponder(nil)
+        NSApp?.keyWindow?.makeFirstResponder(nil)
         guard var item = selected else { return }
         item.id = UUID()
         if item.bounds.maxY + 60 >= sheet.height { item.y = max(0, item.y - 60) }
@@ -177,6 +267,45 @@ final class Editor: ObservableObject {
         let old = items
         items[index] = item
         commit(from: old)
+    }
+
+    func changeBorder(_ pixels: Int, previewFrom before: [Placement]? = nil) {
+        guard let index = items.firstIndex(where: { $0.id == selection }) else { return }
+        var item = before?.first { $0.id == selection } ?? items[index]
+        guard pixels != items[index].borderPixels else { return }
+        do {
+            try item.setBorder(pixels)
+            let old = items
+            items[index] = item
+            if before == nil { commit(from: old) }
+        } catch { if before == nil { self.error = error.localizedDescription } }
+    }
+
+    func applyBorderToSheet() {
+        guard let selected else { return }
+        var updated = items
+        do {
+            for i in updated.indices where updated[i].addOutline {
+                try updated[i].setBorder(selected.borderPixels)
+            }
+            replace(with: updated)
+        } catch { self.error = "The full sheet could not be updated. " + error.localizedDescription }
+    }
+
+    func checkSpacing() async {
+        conflicts = nil
+        guard let library, !items.isEmpty else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let sheet = items
+            let images = try imagesForLayout(library)
+            let result = await Task.detached(priority: .utility) {
+                cutConflicts(sheet, images: images, gap: cutGap)
+            }.value
+            if !Task.isCancelled, items == sheet, self.library === library { conflicts = result }
+        } catch is CancellationError {
+            return
+        } catch { self.error = error.localizedDescription }
     }
 
     private func imagesForLayout(_ library: Library) throws -> [String: CGImage] {
@@ -240,22 +369,33 @@ final class Editor: ObservableObject {
         return lines.prefix(6).joined(separator: "\n") + (lines.count > 6 ? "\n…and \(lines.count - 6) more designs" : "")
     }
 
-    func printCurrentSheet() {
+    func printCurrentSheet() { outputSheet(pdf: false) }
+    func exportPDF() { outputSheet(pdf: true) }
+
+    private func outputSheet(pdf: Bool) {
         NSApp.keyWindow?.makeFirstResponder(nil)
         guard let library, !items.isEmpty, packing == nil else { return }
         do {
-            let conflicts = cutConflicts(items, images: try imagesForLayout(library), gap: 1)
+            let conflicts = cutConflicts(items, images: try imagesForLayout(library), gap: cutGap)
             if !conflicts.isEmpty {
                 let alert = NSAlert()
-                alert.messageText = "Check the cut lines before printing"
-                alert.informativeText = "These stickers touch, overlap or extend off the sheet. Move them apart or try Auto Arrange.\n\n" +
+                alert.messageText = "Check the cut lines"
+                alert.informativeText = "These stickers have less than 0.025 in of clearance or extend off the sheet. Move them apart or try Auto Arrange.\n\n" +
                     summary(items.filter { conflicts.contains($0.id) }, library)
                 alert.addButton(withTitle: "Go Back")
-                alert.addButton(withTitle: "Continue to Print…")
+                alert.addButton(withTitle: pdf ? "Continue to Export…" : "Continue to Print…")
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
             }
-            printSheet(try library.render(items))
-        }
-        catch { self.error = error.localizedDescription }
+            if pdf {
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [.pdf]
+                panel.nameFieldStringValue = "Sticker Sheet.pdf"
+                panel.prompt = "Export"
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                try sheetPDF(library.render(items)).write(to: url, options: .atomic)
+            } else {
+                printSheet(try library.render(items))
+            }
+        } catch { self.error = error.localizedDescription }
     }
 }

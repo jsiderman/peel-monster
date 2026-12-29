@@ -22,7 +22,7 @@ The script compiles for your Mac and signs the local build ad hoc. There are no 
 1. The app opens with seven samples. Choose **File → Clear Sheet** to start fresh. This keeps the library intact.
 2. Click **Cosmic Pickup** in the library. A fresh copy is 3 inches tall, including the border and black cut line.
 3. Click **Fill with Copies**. On this example sheet the app fits eight UFOs. A regular grid holds six.
-4. Choose **Print → PDF → Save as PDF** to check the layout without using paper. To get the starter layout back, open the **…** menu and choose **Restore Original Layout**.
+4. Choose **Export PDF** (⇧⌘E) for a one-page proof without using paper. To get the starter layout back, open the **…** menu in the toolbar and choose **Restore Original Layout**.
 
 ![Six upright UFO stickers on a grid and eight rotated copies of the same size on the same paper](Docs/packing.png)
 
@@ -33,17 +33,31 @@ The script compiles for your Mac and signs the local build ad hoc. There are no 
 - **Auto Arrange** tries different rotations and orders while preserving each sticker’s size. If the whole batch won't fit, you can review the proposed sheet and choose whether to leave anything off. **⌘Z** undoes changes.
 - **Fill with Copies** rearranges the sheet and tries to fit more copies of the selected design. Results depend on the shapes and sizes. The search can miss a tighter layout.
 
+### Organize the library
+
+- Click the folder with a **+** to create a category. With a category selected, use **…** beside **Library** to rename it. Named categories are folders in Finder.
+- Right-click a thumbnail to **Move to Category**, **Rename**, star a favorite or reveal its file. Choose **Unfiled** to move a PNG back to the top level. Moves and renames update every copy on the sheet. Press **⌘Z** to undo.
+- Press **⌘F** to search. Combine a category with **Favorites** or **On sheet** to narrow the results. The arrows beside the category menu sort by name or date added.
+
+### Adjust the white border
+
+Select a sticker. Drag the **White border** slider or type a width in inches from **0 to ¼**. The readout shows the equivalent in millimeters. Use the **…** beside **White border** for common widths or **Use for New Stickers**. The original setting is about ⅛ inch.
+
+The longer finished side stays fixed. The artwork scales proportionally, so the shorter side may change. The black cut line stays three print pixels wide, about 0.24 mm, even at zero white border. Each copy can have a different border. **Apply to Sheet** sets all adjustable stickers to the selected width in one undoable step.
+
 ### Files and privacy
 
-The default library lives in `~/Library/Application Support/Peel Monster/Library/`. Choose **… → Show Library in Finder** to see the files. A library can contain loose PNGs and one level of category folders. New imports go into **Imports** when you’re viewing all stickers.
+The default library lives in `~/Library/Application Support/Peel Monster/Library/`. Choose **Library → … → Show Library in Finder** to see the files. A library can contain loose PNGs and one level of category folders. New imports go into **Imports** when viewing **All categories**. Favorites are saved per library on this Mac. The default white border applies to new stickers across your libraries.
 
-**File → Open Library** uses a folder in place. The app saves the layout there as `Working Sheet.stickers`. Renaming a sticker also renames its PNG. Use a copy if you want to keep originals untouched. **File → Open Default Library** switches back. No artwork is uploaded.
+**File → Open Library** uses a folder in place. The app saves the layout there as `Working Sheet.stickers`. Moving a sticker moves its PNG. Renaming a category renames the entire folder, including any other files in it. Use a copy if you want to keep originals untouched. **File → Open Default Library** switches back. No artwork is uploaded.
 
 ### Printing and cutting
 
 Use portrait **US Letter** at **100%**. Choose stock, feed and color settings in the macOS print dialog. The app renders 2,550 × 3,300 sRGB pixels into an 8 × 10.35 inch area centered on the page. Printers with wider margins may clip the edges. Try a plain-paper proof and measure a sticker before using special stock.
 
-The finished size includes a white border of about **⅛ inch** and a black cut line of about **0.24 mm**. The app draws them at the final size, so they stay 40 and 3 print pixels wide as you resize the design. The black line is printed for an optical cutter. Peel Monster produces a raster sheet, with no vector paths or machine-specific registration marks. Check your cutter’s requirements. A warning before printing flags overlapping stickers or artwork outside the print area.
+The status below the page checks the actual outlines. Click **Check spacing** to step through stickers that are less than 0.025 inch apart or extend off the sheet. Print and PDF export both run this check again.
+
+The printed black line is for an optical cutter. Peel Monster produces a raster sheet, with no vector paths or machine-specific registration marks. Check your cutter’s requirements. A zero-width white border puts the black line directly against the design, which can make it harder for a scanner to distinguish.
 
 ### Coming from Photoshop?
 
@@ -57,7 +71,7 @@ SwiftUI handles the library and inspector. An AppKit canvas and the print view s
 
 The [packing algorithm](Sources/Packing.swift) approximates silhouettes in horizontal strips. That lets two transparent corners overlap. A [second check](Sources/Separation.swift) tests the rendered pixels for at least 8 pixels of clearance, about 0.64 mm at print size.
 
-Run `./test.command` to check the starter library, file operations, sizing, packing, cut lines and PDF placement. The tests use temporary folders and never send a print job.
+Run `./test.command` to check categories, favorites, undo, saved sheets, border widths, packing, cut lines and PDF placement. The tests use temporary folders and never send a print job.
 
 ## Credits and license
 

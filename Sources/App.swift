@@ -34,7 +34,10 @@ struct PeelMonster: App {
                     .disabled(editor.selected == nil)
             }
             CommandGroup(replacing: .printItem) {
-                Button("Print…", action: editor.printCurrentSheet).keyboardShortcut("p").disabled(editor.items.isEmpty)
+                Button("Export PDF…", action: editor.exportPDF).keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(editor.items.isEmpty || editor.packing != nil)
+                Button("Print…", action: editor.printCurrentSheet).keyboardShortcut("p")
+                    .disabled(editor.items.isEmpty || editor.packing != nil)
             }
         }
     }
@@ -43,13 +46,12 @@ struct PeelMonster: App {
 struct Workspace: View {
     @ObservedObject var editor: Editor
     @Environment(\.undoManager) private var undoManager
-    @AppStorage("librarySort") private var sortOrder = LibrarySort.nameAscending
 
     var body: some View {
         Group {
             if let library = editor.library {
                 HStack(spacing: 0) {
-                    libraryPanel(library).frame(width: 256)
+                    LibraryPanel(editor: editor, library: library).frame(width: 264)
                     Divider()
                     VStack(spacing: 0) {
                         SheetCanvas(editor: editor)
@@ -61,13 +63,11 @@ struct Workspace: View {
                         HStack {
                             Label("\(editor.items.count) on sheet", systemImage: "square.stack")
                             Spacer()
-                            if let job = editor.packing {
-                                ProgressView().controlSize(.small)
-                                Text("Finding a fit…")
-                                Button("Cancel") { job.cancel() }.buttonStyle(.link)
-                            }
-                            else if editor.unsaved { Text("Unsaved changes").foregroundStyle(.red) }
-                            else { Text("US Letter  ·  8.5 × 11 in") }
+                            SpacingStatus(editor: editor)
+                                .task(id: editor.items) { await editor.checkSpacing() }
+                                .id(ObjectIdentifier(library))
+                            Spacer()
+                            Text("US Letter").lineLimit(1)
                         }
                         .font(.callout).foregroundStyle(.secondary).padding(12)
                     }
@@ -92,9 +92,8 @@ struct Workspace: View {
                                 Button("Restore Original Layout") { editor.replace(with: library.initial) }
                             }
                             Divider()
-                            Button("Show Library in Finder") { NSWorkspace.shared.open(library.folder) }
-                            Button("Open Another Library…", action: editor.chooseFolder)
-                            Button("Open Default Library", action: editor.openDefaultLibrary)
+                            Button("Export PDF…", action: editor.exportPDF)
+                                .disabled(editor.items.isEmpty || editor.packing != nil)
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {
@@ -102,6 +101,13 @@ struct Workspace: View {
                             Label("Auto Arrange", systemImage: "rectangle.3.group").labelStyle(.titleAndIcon)
                         }
                         .help("Rotate and arrange at current sizes with at least 0.025 in between cut lines")
+                        .disabled(editor.items.isEmpty || editor.packing != nil)
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(action: editor.exportPDF) {
+                            Label("Export PDF…", systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
+                        }
+                        .help("Export a print-ready Letter PDF (⇧⌘E)")
                         .disabled(editor.items.isEmpty || editor.packing != nil)
                     }
                     ToolbarItem(placement: .primaryAction) {
@@ -130,82 +136,37 @@ struct Workspace: View {
         }
         .onChange(of: undoManager, initial: true) { editor.undoManager = undoManager }
     }
+}
 
-    private func libraryPanel(_ library: Library) -> some View {
-        let results = editor.artwork(sortedBy: sortOrder)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Library").font(.title3.bold())
-                Text("\(results.count)").font(.callout).monospacedDigit().foregroundStyle(.secondary)
-                Spacer()
-                Button("Open Folder", systemImage: "folder", action: editor.chooseFolder)
-                    .labelStyle(.iconOnly).help("Choose a library folder")
-            }
-            .padding(.top, 16)
-            HStack {
-                Text("Category").foregroundStyle(.secondary)
-                Spacer()
-                Picker("Category", selection: $editor.category) {
-                    Text("All stickers").tag("")
-                    Divider()
-                    ForEach(library.categories, id: \.self) { category in
-                        Text(category).tag(category)
-                    }
-                }.labelsHidden()
-            }
-            HStack {
-                Text("Sort by").foregroundStyle(.secondary)
-                Spacer()
-                Picker("Sort by", selection: $sortOrder) {
-                    ForEach(LibrarySort.allCases, id: \.self) { order in
-                        Text(order.rawValue).tag(order)
-                    }
-                }.labelsHidden()
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search stickers", text: $editor.search).textFieldStyle(.plain)
-                if !editor.search.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill") { editor.search = "" }
-                        .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
-                }
-            }
-            .padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
-            ScrollView {
-                LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 14) {
-                    ForEach(results) { art in
-                        Button { editor.add(art) } label: {
-                            VStack(spacing: 6) {
-                                Image(nsImage: library.thumbnail(art))
-                                    .resizable().scaledToFit().frame(width: 78, height: 78)
-                                    .rotationEffect(.degrees(art.angle))
-                                    .frame(maxWidth: .infinity).frame(height: 90)
-                                    .background(.white, in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(editor.selected?.file == art.file ? Color.accentColor : .secondary.opacity(0.2),
-                                                      lineWidth: editor.selected?.file == art.file ? 3 : 1))
-                                Text(art.name).lineLimit(2, reservesSpace: true).font(.caption)
-                                    .multilineTextAlignment(.center).truncationMode(.middle)
-                            }.contentShape(Rectangle())
+private struct SpacingStatus: View {
+    @ObservedObject var editor: Editor
+
+    var body: some View {
+        Group {
+            if let job = editor.packing {
+                ProgressView().controlSize(.small)
+                Text("Finding a fit…")
+                Button("Cancel") { job.cancel() }.buttonStyle(.link)
+            } else if editor.unsaved {
+                Text("Unsaved changes").foregroundStyle(.red)
+            } else if !editor.items.isEmpty {
+                if let conflicts = editor.conflicts {
+                    if conflicts.isEmpty {
+                        Label("Cut lines clear", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green).help("At least 0.025 in between stickers")
+                    } else {
+                        Button {
+                            let flagged = editor.items.filter { conflicts.contains($0.id) }
+                            let i = flagged.firstIndex { $0.id == editor.selection } ?? -1
+                            if !flagged.isEmpty { editor.selection = flagged[(i + 1) % flagged.count].id }
+                        } label: {
+                            Label("Check spacing (\(conflicts.count))", systemImage: "exclamationmark.triangle.fill")
                         }
-                        .buttonStyle(.plain).help("Add \(art.name) · Right-click to rename")
-                        .contextMenu {
-                            Button("Rename…", systemImage: "pencil") { editor.renaming = art }
-                                .disabled(editor.packing != nil)
-                        }
+                        .buttonStyle(.plain).foregroundStyle(.orange).help("Select the next sticker with a spacing issue")
                     }
-                }
-                if results.isEmpty {
-                    Text(library.catalog.isEmpty ? "Add PNGs to start your library." : "No matching stickers")
-                        .foregroundStyle(.secondary).padding(.vertical, 18)
-                }
+                } else { Text("Checking spacing…") }
             }
-            .id(sortOrder)
-            Button(action: editor.importPNGs) {
-                Label("Add PNGs…", systemImage: "plus").frame(maxWidth: .infinity)
-            }.controlSize(.large).padding(.bottom, 14)
         }
-        .padding(.horizontal, 14)
     }
 }
 
@@ -267,6 +228,13 @@ struct Inspector: View {
                     Text(art.name).font(.headline).lineLimit(2)
                     Spacer()
                     if let entry = library.catalogEntry(for: art) {
+                        let favorite = editor.favorites.contains(entry.file)
+                        Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "star.fill" : "star") {
+                            editor.toggleFavorite(entry)
+                        }
+                        .foregroundStyle(favorite ? Color.orange : Color.secondary)
+                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        .help(favorite ? "Remove from Favorites" : "Add to Favorites")
                         Button("Rename Sticker…", systemImage: "pencil") { editor.renaming = entry }
                             .labelStyle(.iconOnly).buttonStyle(.borderless).help("Rename this sticker in the library")
                             .disabled(editor.packing != nil)
@@ -295,6 +263,16 @@ struct Inspector: View {
                                 .help("Rotate left 90°").labelStyle(.iconOnly).padding(.top, 18)
                             Button("Rotate right", systemImage: "rotate.right") { rotate(90) }
                                 .help("Rotate right 90°").labelStyle(.iconOnly).padding(.top, 18)
+                        }
+                        if item.addOutline {
+                            BorderControl(editor: editor, item: item)
+                        } else {
+                            Label("This border is part of the image. Import the original transparent PNG to adjust it.", systemImage: "lock")
+                                .foregroundStyle(.secondary)
+                        }
+                        if editor.conflicts?.contains(item.id) == true {
+                            Label("Check spacing or try Auto Arrange.", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
                         }
                         let ppi = min(art.width / item.artworkWidth, art.height / item.artworkHeight) * pixelsPerInch
                         if ppi < 299.5 {
@@ -346,6 +324,10 @@ struct Inspector: View {
                                                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                                             }
                                             Spacer()
+                                            if editor.conflicts?.contains(item.id) == true {
+                                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                                    .accessibilityLabel("Check spacing")
+                                            }
                                         }.contentShape(Rectangle())
                                     }.buttonStyle(.plain)
                                 }
@@ -355,15 +337,17 @@ struct Inspector: View {
                 }
             }
             Divider()
-            Label("Print setup", systemImage: "printer").font(.headline)
-            VStack(spacing: 7) {
-                setting("Paper", "US Letter")
-                setting("Print area", "8 × 10.35 in")
-                setting("Scale", "100%")
+            if editor.selected == nil {
+                Label("Print setup", systemImage: "printer").font(.headline)
+                VStack(spacing: 7) {
+                    setting("Paper", "US Letter")
+                    setting("Print area", "8 × 10.35 in")
+                    setting("Scale", "100%")
+                }
+                Text("Choose paper stock and color in Print. Export PDF keeps the same page size.")
+                    .foregroundStyle(.secondary).lineSpacing(2)
+                Divider()
             }
-            Text("Choose paper stock and color in Print. Use the PDF menu to save a copy.")
-                .foregroundStyle(.secondary).lineSpacing(2)
-            Divider()
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().frame(width: 40, height: 40)
@@ -391,6 +375,66 @@ struct Inspector: View {
     private func rotate(_ amount: CGFloat) {
         NSApp.keyWindow?.makeFirstResponder(nil)
         editor.edit { $0.angle = ($0.angle + amount).truncatingRemainder(dividingBy: 360) }
+    }
+}
+
+private struct BorderControl: View {
+    @ObservedObject var editor: Editor
+    let item: Placement
+    @State private var before: [Placement]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("White border").font(.headline)
+                Spacer()
+                Menu("Border options", systemImage: "ellipsis.circle") {
+                    Button("No white border") { editor.changeBorder(0) }
+                    Button("1/16 inch") { editor.changeBorder(20) }
+                    Button("⅛ inch · Original") { editor.changeBorder(defaultBorder) }
+                    Button("3/16 inch") { editor.changeBorder(60) }
+                    Button("¼ inch") { editor.changeBorder(80) }
+                    Divider()
+                    Button(editor.newBorder == item.borderPixels ? "Default for New Stickers" : "Use for New Stickers") {
+                        editor.newBorder = item.borderPixels
+                    }.disabled(editor.newBorder == item.borderPixels)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().labelStyle(.iconOnly)
+                .help("Choose a border preset or set the default for new stickers")
+            }
+            HStack(spacing: 6) {
+                Slider(value: Binding(
+                    get: { Double(item.borderPixels) },
+                    set: { editor.changeBorder(Int($0.rounded()), previewFrom: before) }
+                ), in: 0...Double(borderRange.upperBound)) { editing in
+                    if editing { before = editor.items }
+                    else if let old = before {
+                        editor.commit(from: old)
+                        before = nil
+                    }
+                }.accessibilityLabel("White border width")
+                MeasurementField(value: min(0.25, CGFloat(item.borderPixels) / pixelsPerInch)) { inches in
+                    guard (0...0.25).contains(inches) else {
+                        editor.error = "Choose a border from 0 to ¼ inch."
+                        return
+                    }
+                    editor.changeBorder(Int((inches * pixelsPerInch).rounded()))
+                }
+                .frame(width: 58, height: 26).accessibilityLabel("White border in inches")
+                Text("in").foregroundStyle(.secondary)
+            }
+            HStack {
+                Text("\(CGFloat(item.borderPixels) * 25.4 / pixelsPerInch, specifier: "%.2f") mm")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Apply to Sheet", action: editor.applyBorderToSheet)
+                    .controlSize(.small)
+                    .disabled(!editor.items.contains { $0.addOutline && $0.borderPixels != item.borderPixels })
+                    .help("Use this white border on every adjustable sticker on the sheet")
+            }
+            Text("The long side and black cut line stay fixed.").font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -425,10 +469,9 @@ private struct MeasurementField: NSViewRepresentable {
             let text = stringValue
             super.textDidEndEditing(notification)
             guard original != text else { return }
+            stringValue = original
             if let number = try? Double(text, format: .number), number.isFinite {
                 submit?(number)
-            } else {
-                stringValue = original
             }
         }
     }

@@ -63,7 +63,7 @@ struct Check {
         precondition(rgb(rendered, 160, 160) == 0xffffff)
         precondition(rgb(rendered, 120, 160) == 0x0000ff)
         precondition(pixelsPerInch == 318.75)
-        checkPDF(image)
+        try checkPDF(image, rendered: rendered)
         try checkNewArtwork(folder)
         try checkUnstyledLayer(folder, png)
         try checkPhotoshopStroke(folder)
@@ -71,7 +71,10 @@ struct Check {
         try checkPacking(image)
         try checkCatalog(folder, png)
         try checkStarter(folder)
-        print("Starter library, sorting, renaming, layout, packing, cut line, rendering and Letter print checks passed.")
+        try checkAdjustableBorders(folder)
+        try checkCategories(folder)
+        try checkEditor(folder)
+        print("Library, categories, favorites, undo, borders, packing, print and PDF checks passed.")
     }
 
     @MainActor
@@ -348,23 +351,34 @@ struct Check {
     }
 
     @MainActor
-    static func checkPDF(_ image: CGImage) {
-        let view = SheetPrintView(image: image)
-        let data = view.dataWithPDF(inside: view.bounds)
-        let pdf = CGPDFDocument(CGDataProvider(data: data as CFData)!)!
-        let page = pdf.page(at: 1)!
-        precondition(pdf.numberOfPages == 1 && page.getBoxRect(.mediaBox) == letter)
+    static func checkPDF(_ image: CGImage, rendered: CGImage) throws {
+        func exportedPage(_ image: CGImage) throws -> CGImage {
+            let data = try sheetPDF(image)
+            let pdf = CGPDFDocument(CGDataProvider(data: data as CFData)!)!
+            let page = pdf.page(at: 1)!
+            precondition(pdf.numberOfPages == 1 && page.getBoxRect(.mediaBox) == letter)
+            let pageBitmap = bitmap(612, 792)
+            pageBitmap.setFillColor(gray: 1, alpha: 1)
+            pageBitmap.fill(letter)
+            pageBitmap.drawPDFPage(page)
+            return pageBitmap.makeImage()!
+        }
+
         precondition(printArea.midX == letter.midX && printArea.midY == letter.midY)
         precondition(printArea.width == 8 * 72 && abs(printArea.height - 8 * 72 * 11 / 8.5) < 0.001)
-        let pageBitmap = bitmap(612, 792)
-        pageBitmap.setFillColor(gray: 1, alpha: 1)
-        pageBitmap.fill(letter)
-        pageBitmap.drawPDFPage(page)
-        let proof = pageBitmap.makeImage()!
+        let proof = try exportedPage(image)
         // Equal 18 pt side margins and 23.29 pt top and bottom margins.
         precondition(rgb(proof, 100, 22) == 0xffffff && rgb(proof, 100, 24) == 0xff0000)
         precondition(rgb(proof, 100, 767) == 0x0000ff && rgb(proof, 100, 769) == 0xffffff)
         precondition(rgb(proof, 17, 600) == 0xffffff && rgb(proof, 19, 600) == 0x0000ff)
         precondition(rgb(proof, 593, 600) == 0x0000ff && rgb(proof, 595, 600) == 0xffffff)
+
+        // The rotated sticker should land at the same physical coordinates as in print.
+        let layout = try exportedPage(rendered)
+        for (x, y) in [(160, 80), (160, 160), (120, 160)] {
+            let px = Int(printArea.minX + CGFloat(x) * 72 / pixelsPerInch)
+            let py = Int(printArea.minY + CGFloat(y) * 72 / pixelsPerInch)
+            precondition(rgb(layout, px, py) == rgb(rendered, x, y))
+        }
     }
 }
