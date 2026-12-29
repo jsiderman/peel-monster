@@ -33,6 +33,13 @@ struct PeelMonster: App {
                 Button("Duplicate Sticker", action: editor.duplicate).keyboardShortcut("d")
                     .disabled(editor.selected == nil)
             }
+            CommandGroup(after: .help) {
+                if let script = Bundle.main.url(forResource: "Export Stickers", withExtension: "jsx") {
+                    Button("Show Photoshop Export Script in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([script])
+                    }
+                }
+            }
             CommandGroup(replacing: .printItem) {
                 Button("Export PDF…", action: editor.exportPDF).keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(editor.items.isEmpty || editor.packing != nil)
@@ -89,7 +96,10 @@ struct Workspace: View {
                         Menu("Sheet", systemImage: "ellipsis.circle") {
                             Button("Clear Sheet") { editor.replace(with: []) }.disabled(editor.items.isEmpty)
                             if !library.initial.isEmpty {
-                                Button("Restore Original Layout") { editor.replace(with: library.initial) }
+                                Button("Restore Original Layout") {
+                                    do { editor.replace(with: try library.loadOriginal()) }
+                                    catch { editor.error = error.localizedDescription }
+                                }
                             }
                             Divider()
                             Button("Export PDF…", action: editor.exportPDF)
@@ -186,7 +196,7 @@ private struct RenameSticker: View {
                     .padding(5).background(.white, in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Rename Sticker").font(.title3.bold())
-                    Text(art.category).foregroundStyle(.secondary)
+                    Text(categoryTitle(art.category)).foregroundStyle(.secondary)
                 }
             }
             TextField("Sticker name", text: $name).focused($focused)
@@ -245,18 +255,21 @@ struct Inspector: View {
                         let squareAngle = item.angle.truncatingRemainder(dividingBy: 90) == 0
                         Text(squareAngle ? "Finished size" : "Rotated bounds").font(.headline)
                         HStack {
-                            NumberField("Width (in)", item.bounds.width / pixelsPerInch) { value in
+                            NumberField("Width (in)", item.bounds.width / pixelsPerInch) { text in
+                                guard let value = editor.measurement(text) else { return }
                                 editor.edit { $0.setInches(value, horizontal: true) }
                             }
                             Image(systemName: "link").foregroundStyle(.secondary).padding(.top, 18)
-                            NumberField("Height (in)", item.bounds.height / pixelsPerInch) { value in
+                            NumberField("Height (in)", item.bounds.height / pixelsPerInch) { text in
+                                guard let value = editor.measurement(text) else { return }
                                 editor.edit { $0.setInches(value, horizontal: false) }
                             }
                         }
                         Text(squareAngle ? "Includes the black cut line" : "Size of the rotated selection box")
                             .foregroundStyle(.secondary)
                         HStack {
-                            NumberField("Rotation (°)", item.angle) { value in
+                            NumberField("Rotation (°)", item.angle) { text in
+                                guard let value = editor.measurement(text) else { return }
                                 editor.edit { $0.angle = value.truncatingRemainder(dividingBy: 360) }
                             }
                             Button("Rotate left", systemImage: "rotate.left") { rotate(-90) }
@@ -413,7 +426,8 @@ private struct BorderControl: View {
                         before = nil
                     }
                 }.accessibilityLabel("White border width")
-                MeasurementField(value: min(0.25, CGFloat(item.borderPixels) / pixelsPerInch)) { inches in
+                MeasurementField(value: min(0.25, CGFloat(item.borderPixels) / pixelsPerInch)) { text in
+                    guard let inches = editor.measurement(text) else { return }
                     guard (0...0.25).contains(inches) else {
                         editor.error = "Choose a border from 0 to ¼ inch."
                         return
@@ -441,9 +455,9 @@ private struct BorderControl: View {
 struct NumberField: View {
     let title: String
     let value: CGFloat
-    let submit: (CGFloat) -> Void
+    let submit: (String) -> Void
 
-    init(_ title: String, _ value: CGFloat, submit: @escaping (CGFloat) -> Void) {
+    init(_ title: String, _ value: CGFloat, submit: @escaping (String) -> Void) {
         self.title = title
         self.value = value
         self.submit = submit
@@ -460,19 +474,17 @@ struct NumberField: View {
 // Finish editing synchronously before canvas selection or printing changes.
 private struct MeasurementField: NSViewRepresentable {
     let value: CGFloat
-    let submit: (CGFloat) -> Void
+    let submit: (String) -> Void
 
     final class Field: NSTextField {
         var original = ""
-        var submit: ((CGFloat) -> Void)?
+        var submit: ((String) -> Void)?
         override func textDidEndEditing(_ notification: Notification) {
             let text = stringValue
             super.textDidEndEditing(notification)
             guard original != text else { return }
             stringValue = original
-            if let number = try? Double(text, format: .number), number.isFinite {
-                submit?(number)
-            }
+            submit?(text)
         }
     }
 

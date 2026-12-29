@@ -1,8 +1,11 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // Store the layout in Photoshop's original 300 ppi document coordinates.
 let sheet = CGRect(x: 0, y: 0, width: 2550, height: 3300)
 let pixelsPerInch = sheet.width / (printArea.width / 72)
+// Leave room for overhanging layers, but bound bitmap sizes and pixel coordinates.
+private let placementLimit = 2 * sheet.height
 
 struct Placement: Codable, Equatable, Identifiable {
     var id = UUID()
@@ -33,6 +36,12 @@ struct Placement: Codable, Equatable, Identifiable {
     var bounds: CGRect { rect.applying(transform) }
     var artworkWidth: CGFloat { width - outlineSpan }
     var artworkHeight: CGFloat { height - outlineSpan }
+
+    fileprivate var hasValidGeometry: Bool {
+        min(artworkWidth, artworkHeight) > 0 && max(artworkWidth, artworkHeight) >= 1 &&
+            max(width, height) <= placementLimit &&
+            max(abs(x), abs(y)) <= placementLimit && (angle * .pi).isFinite
+    }
 
     // Only scale the art. New cut lines must remain three pixels wide.
     var outlineProjection: CGFloat {
@@ -133,6 +142,14 @@ enum LibrarySort: String, CaseIterable {
     case oldest = "Oldest first"
 }
 
+// Keep the root distinct from a real folder named “Unfiled” in a Finder library.
+let libraryRoot = "."
+
+func categoryTitle(_ name: String) -> String {
+    if name == libraryRoot { return "Unfiled" }
+    return name == "Unfiled" ? "Unfiled (folder)" : name
+}
+
 struct Artwork: Identifiable {
     var id: String { file }
     let file, name: String
@@ -142,7 +159,7 @@ struct Artwork: Identifiable {
     var bakedBorder = false
     var angle: CGFloat = 0
     var added: Date = .distantPast
-    var category: String { file.contains("/") ? String(file.prefix { $0 != "/" }) : "Unfiled" }
+    var category: String { file.contains("/") ? String(file.prefix { $0 != "/" }) : libraryRoot }
 
     func centered(border: Int = defaultBorder) -> Placement {
         var item = Placement(file: file, x: 0, y: 0, width: width, height: height,
@@ -199,7 +216,15 @@ final class Library {
 
     private static func decodeLayers(_ data: Data) throws -> [ExportLayer] {
         let json = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
-        return try JSONDecoder().decode([ExportLayer].self, from: json)
+        let layers = try JSONDecoder().decode([ExportLayer].self, from: json)
+        // Hidden layers also supply the starting size and rotation for new stickers.
+        for layer in layers {
+            guard min(layer.width, layer.height) >= 1, max(layer.width, layer.height) <= placementLimit,
+                  ((layer.angle ?? 0) * .pi).isFinite else {
+                throw SheetError("Invalid sticker size or rotation for \(layer.file) in Sheet.json.")
+            }
+        }
+        return layers
     }
 
     init(folder: URL) throws {
@@ -260,7 +285,9 @@ final class Library {
             return first.localizedStandardCompare(second) == .orderedAscending
         }
         catalog = artwork.filter { $0.category != ".Layouts" }
-        categories = Set(groups + catalog.map(\.category)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        categories = Set(groups + catalog.map(\.category)).sorted {
+            categoryTitle($0).localizedStandardCompare(categoryTitle($1)) == .orderedAscending
+        }
         initial = layers.filter(\.visible).map { layer in
             let saved = Placement(file: layer.file, x: layer.x, y: layer.y, width: layer.width, height: layer.height,
                                   angle: layer.angle ?? 0, addOutline: layer.addOutline ?? false)
@@ -285,7 +312,7 @@ final class Library {
     // Only real, immediate subfolders are categories. Recheck before writes in
     // case a folder was replaced by a link while the library was open.
     func categoryFolder(_ name: String) throws -> URL {
-        if name == "Unfiled" { return folder }
+        if name == libraryRoot { return folder }
         guard categories.contains(name) || name == "Imports" else { throw SheetError("Choose an existing category.") }
         let url = folder.appendingPathComponent(name)
         if name == "Imports", !FileManager.default.fileExists(atPath: url.path) { return url }
@@ -299,9 +326,11 @@ final class Library {
     private func categoryName(_ proposed: String, replacing old: String? = nil) throws -> String {
         let name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
         let reserved = ["unfiled", "all categories", "favorites", "sheet.json", "working sheet.stickers"]
+        let ext = (name as NSString).pathExtension.lowercased()
+        let type = UTType(filenameExtension: ext, conformingTo: .directory)
         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":"),
               name.rangeOfCharacter(from: .controlCharacters) == nil, !reserved.contains(name.lowercased()),
-              !["app", "bundle", "framework"].contains((name as NSString).pathExtension.lowercased()) else {
+              ext != "framework", type?.conforms(to: .package) != true else {
             throw SheetError("Choose a different folder name. Avoid reserved names, leading dots, slashes and colons.")
         }
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
@@ -319,7 +348,7 @@ final class Library {
 
     func renameCategory(_ category: String, to name: String, placements: [Placement]) throws
         -> (library: Library, placements: [Placement]) {
-        guard category != "Unfiled", categories.contains(category) else { throw SheetError("Choose a category folder.") }
+        guard category != libraryRoot, categories.contains(category) else { throw SheetError("Choose a category folder.") }
         _ = try categoryFolder(category)
         let next = try categoryName(name, replacing: category)
         guard category != next else { return (self, placements) }
@@ -329,9 +358,9 @@ final class Library {
 
     func move(_ art: Artwork, to category: String, placements: [Placement]) throws
         -> (library: Library, placements: [Placement], renamed: Artwork) {
-        guard category == "Unfiled" || categories.contains(category) else { throw SheetError("Choose a category folder.") }
+        guard category == libraryRoot || categories.contains(category) else { throw SheetError("Choose a category folder.") }
         _ = try categoryFolder(category)
-        let file = (category == "Unfiled" ? "" : category + "/") + (art.file as NSString).lastPathComponent
+        let file = (category == libraryRoot ? "" : category + "/") + (art.file as NSString).lastPathComponent
         guard file != art.file else { return (self, placements, art) }
         guard !catalog.contains(where: { $0.file.caseInsensitiveCompare(file) == .orderedSame }) else {
             throw SheetError("That category already has a PNG with this filename. Rename the sticker first.")
@@ -355,7 +384,7 @@ final class Library {
         let directory = (art.file as NSString).deletingLastPathComponent
         let file = restoring?.file ?? (directory.isEmpty ? "" : directory + "/") + name + "." + source.pathExtension
         guard !catalog.contains(where: {
-            $0.file != art.file && ($0.name.caseInsensitiveCompare(name) == .orderedSame ||
+            $0.file != art.file && ((restoring == nil && $0.name.caseInsensitiveCompare(name) == .orderedSame) ||
                                    $0.file.caseInsensitiveCompare(file) == .orderedSame)
         }) else { throw SheetError("A sticker with this name already exists. Choose another name.") }
         return try relocate(art, to: file, placements: placements, name: name)
@@ -469,14 +498,29 @@ final class Library {
         if FileManager.default.fileExists(atPath: layoutURL.path) {
             placements = try JSONDecoder().decode([Placement].self, from: Data(contentsOf: layoutURL))
         }
-        for i in placements.indices {
-            let file = placements[i].file
+        return try validated(placements)
+    }
+
+    func loadOriginal() throws -> [Placement] {
+        // A PNG may have been moved in Finder since the original layout was cached.
+        cache.removeAllObjects()
+        return try validated(initial)
+    }
+
+    private func validated(_ placements: [Placement]) throws -> [Placement] {
+        var ids = Set<UUID>()
+        return try placements.map { saved in
+            let file = saved.file
+            guard ids.insert(saved.id).inserted else { throw SheetError("Duplicate sticker ID for \(file).") }
             guard let art = artwork.first(where: { $0.file == file }), image(file) != nil else {
                 throw SheetError("Missing \(file). Restore the PNG to this folder and reopen it.")
             }
-            placements[i] = art.restoring(placements[i])
+            let item = art.restoring(saved)
+            guard saved.hasValidGeometry, item.hasValidGeometry else {
+                throw SheetError("Invalid sticker size, position or rotation for \(file).")
+            }
+            return item
         }
-        return placements
     }
 
     func save(_ placements: [Placement]) throws {

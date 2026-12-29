@@ -1,5 +1,8 @@
 import CoreGraphics
 
+// Measure and outline the same visible pixels, ignoring faint PNG residue.
+private let artworkAlphaThreshold: UInt8 = 4
+
 private func alphaMask(_ image: CGImage, width: Int, height: Int, inset: Int = 0) -> CGContext {
     let mask = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
@@ -16,7 +19,7 @@ func trimTransparentEdges(_ image: CGImage) -> CGImage? {
         let alpha = mask.data!.assumingMemoryBound(to: UInt8.self)
         var left = w, top = h, right = -1, bottom = -1
         for y in 0..<h {
-            for x in 0..<w where alpha[y * w + x] != 0 {
+            for x in 0..<w where alpha[y * w + x] > artworkAlphaThreshold {
                 left = min(left, x)
                 right = max(right, x)
                 top = min(top, y)
@@ -160,12 +163,12 @@ private func distances(_ mask: CGContext, inset: Int) -> [Int16] {
     for x in inset..<(w - inset) {
         var dy = inset + 1
         for i in stride(from: x, to: w * h, by: w) {
-            dy = alpha[i] > 4 ? 0 : min(inset + 1, dy + 1)
+            dy = alpha[i] > artworkAlphaThreshold ? 0 : min(inset + 1, dy + 1)
             field[i] = Int16(dy * dy)
         }
         dy = inset + 1
         for i in stride(from: (h - 1) * w + x, through: x, by: -w) {
-            dy = alpha[i] > 4 ? 0 : min(inset + 1, dy + 1)
+            dy = alpha[i] > artworkAlphaThreshold ? 0 : min(inset + 1, dy + 1)
             field[i] = min(field[i], Int16(dy * dy))
         }
     }

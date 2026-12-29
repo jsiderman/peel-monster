@@ -160,6 +160,9 @@ final class Editor: ObservableObject {
 
     func open(_ url: URL) {
         do {
+            guard FileManager.default.isWritableFile(atPath: url.path) else {
+                throw SheetError("Peel Monster needs to save your sheet in this folder. Open a writable copy of the library.")
+            }
             if unsaved { try library?.save(items) }
             let next = try Library(folder: url)
             let layout = try next.load()
@@ -183,7 +186,7 @@ final class Editor: ObservableObject {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png]
         panel.allowsMultipleSelection = true
-        panel.message = "Add artwork to \(group). Peel Monster adds a white border and black cut line automatically."
+        panel.message = "Add artwork to \(categoryTitle(group)). Peel Monster adds a white border and black cut line automatically."
         panel.prompt = "Add to Library"
         guard panel.runModal() == .OK else { return }
         do {
@@ -250,6 +253,20 @@ final class Editor: ObservableObject {
     }
 
     func remove() { replace(with: items.filter { $0.id != selection }) }
+
+    func measurement(_ text: String, locale: Locale = .current) -> CGFloat? {
+        // Double's FormatStyle can accept a prefix, turning “2 1/2” into 2.
+        let format = NumberFormatter()
+        format.locale = locale
+        format.numberStyle = .decimal
+        format.usesGroupingSeparator = false
+        guard let number = format.number(from: text)?.doubleValue, number.isFinite else {
+            let example = 0.125.formatted(.number.locale(locale))
+            error = "Enter a decimal number such as \(example), without fractions or units. The previous value was kept."
+            return nil
+        }
+        return number
+    }
 
     func edit(_ change: (inout Placement) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == selection }) else { return }
@@ -319,7 +336,7 @@ final class Editor: ObservableObject {
 
     func arrange(fill: Bool = false) {
         NSApp.keyWindow?.makeFirstResponder(nil)
-        guard let library, !items.isEmpty, packing == nil, !fill || selected != nil else { return }
+        guard error == nil, let library, !items.isEmpty, packing == nil, !fill || selected != nil else { return }
         let before = items
         let source = fill ? selection : nil
         do {
@@ -374,7 +391,7 @@ final class Editor: ObservableObject {
 
     private func outputSheet(pdf: Bool) {
         NSApp.keyWindow?.makeFirstResponder(nil)
-        guard let library, !items.isEmpty, packing == nil else { return }
+        guard error == nil, let library, !items.isEmpty, packing == nil else { return }
         do {
             let conflicts = cutConflicts(items, images: try imagesForLayout(library), gap: cutGap)
             if !conflicts.isEmpty {

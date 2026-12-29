@@ -20,7 +20,7 @@ struct LibraryPanel: View {
                     Button("New Category…", systemImage: "folder.badge.plus") { folderEdit = FolderEdit() }
                         .disabled(editor.packing != nil)
                     Button("Rename Category…", systemImage: "pencil") { folderEdit = FolderEdit(original: editor.category) }
-                        .disabled(editor.category.isEmpty || editor.category == "Unfiled" || editor.packing != nil)
+                        .disabled(editor.category.isEmpty || editor.category == libraryRoot || editor.packing != nil)
                     Divider()
                     Button("Show Library in Finder", systemImage: "folder") { NSWorkspace.shared.open(library.folder) }
                     Button("Open Another Library…", action: editor.chooseFolder)
@@ -46,7 +46,7 @@ struct LibraryPanel: View {
                 Picker("Category", selection: $editor.category) {
                     Text("All categories").tag("")
                     Divider()
-                    ForEach(library.categories, id: \.self) { Text($0).tag($0) }
+                    ForEach(library.categories, id: \.self) { Text(categoryTitle($0)).tag($0) }
                 }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
                 Menu("Sort stickers", systemImage: "arrow.up.arrow.down") {
                     Picker("Sort by", selection: $sortOrder) {
@@ -144,8 +144,8 @@ private struct LibraryTile: View {
         .contextMenu {
             Button(action, systemImage: favorite ? "star.slash" : "star") { editor.toggleFavorite(art) }
             Menu("Move to Category", systemImage: "folder") {
-                ForEach(library.categories.filter { $0 != "Unfiled" } + ["Unfiled"], id: \.self) { category in
-                    Button(category) {
+                ForEach(library.categories.filter { $0 != libraryRoot } + [libraryRoot], id: \.self) { category in
+                    Button(categoryTitle(category)) {
                         do { try editor.move(art, to: category) }
                         catch { editor.error = error.localizedDescription }
                     }.disabled(category == art.category)

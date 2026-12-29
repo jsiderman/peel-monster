@@ -70,11 +70,81 @@ struct Check {
         try checkFixedBorders(folder)
         try checkPacking(image)
         try checkCatalog(folder, png)
+        try checkLayoutValidation(folder, png)
+        try checkRenameUndo(folder, png)
         try checkStarter(folder)
         try checkAdjustableBorders(folder)
         try checkCategories(folder)
         try checkEditor(folder)
         print("Library, categories, favorites, undo, borders, packing, print and PDF checks passed.")
+    }
+
+    @MainActor
+    static func checkLayoutValidation(_ folder: URL, _ png: Data) throws {
+        let root = folder.appendingPathComponent("Layouts")
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        let sample = root.appendingPathComponent("Sample.png")
+        try png.write(to: sample)
+        try png.write(to: root.appendingPathComponent("Working.png"))
+        let manifest = """
+        [{"file":"Sample.png","name":"Sample","x":-5,"y":2,"width":200,"height":140,"addOutline":true,"visible":true}]
+        """
+        try Data(manifest.utf8).write(to: root.appendingPathComponent("Sheet.json"))
+        let lib = try Library(folder: root)
+        let original = try lib.loadOriginal()
+        precondition(original[0].x == -5) // Photoshop layers may cross the page edge.
+        let sticker = lib.catalog.first { $0.file == "Working.png" }!.centered()
+        try lib.save([sticker])
+        try fm.removeItem(at: sample)
+        // A cached image must not let Restore overwrite a usable working sheet.
+        precondition((try? lib.loadOriginal()) == nil)
+        let reopened = try Library(folder: root)
+        precondition((try? reopened.loadOriginal()) == nil)
+        let saved = try reopened.load()
+        precondition(saved == [sticker])
+
+        // Resizing very narrow artwork to three inches can leave a subpixel short side.
+        let thin = Artwork(file: sticker.file, name: "Line", width: 1, height: 2000, addOutline: true).centered()
+        try lib.save([thin])
+        let line = try lib.load()
+        precondition(line == [thin] && thin.artworkWidth < 1)
+
+        var wide = sticker, distant = sticker, empty = sticker, invalidRotation = sticker
+        wide.width = 1e25
+        distant.y = -1e25
+        empty.height = sticker.outlineSpan
+        invalidRotation.angle = 1e308
+        for invalid in [[wide], [distant], [empty], [invalidRotation], [sticker, sticker]] {
+            try lib.save(invalid)
+            precondition((try? lib.load()) == nil)
+        }
+        let badManifest = manifest.replacingOccurrences(of: "200", with: "0")
+        try Data(badManifest.utf8).write(to: root.appendingPathComponent("Sheet.json"))
+        precondition((try? Library(folder: root)) == nil)
+    }
+
+    @MainActor
+    static func checkRenameUndo(_ folder: URL, _ png: Data) throws {
+        let root = folder.appendingPathComponent("Duplicate names")
+        for category in ["Cats", "Dogs"] {
+            let group = root.appendingPathComponent(category)
+            try FileManager.default.createDirectory(at: group, withIntermediateDirectories: true)
+            try png.write(to: group.appendingPathComponent("Sticker.png"))
+        }
+        let lib = try Library(folder: root)
+        let art = lib.catalog[0]
+        let renamed = try lib.rename(art, to: "New", placements: [art.centered()])
+        let undone = try renamed.library.rename(renamed.renamed, to: art.name,
+                                                placements: renamed.placements, restoring: art)
+        precondition(undone.renamed.file == art.file && undone.placements[0].file == art.file)
+        precondition(undone.library.catalog.count == 2)
+
+        // Undo can restore matching labels, never overwrite a file at the same path.
+        try png.write(to: root.appendingPathComponent(renamed.renamed.file))
+        let occupied = try Library(folder: root)
+        let redo = try? occupied.rename(art, to: "New", placements: undone.placements, restoring: renamed.renamed)
+        precondition(redo == nil)
     }
 
     @MainActor
@@ -326,6 +396,10 @@ struct Check {
     @MainActor
     static func checkNewArtwork(_ folder: URL) throws {
         let art = bitmap(100, 80)
+        precondition(trimTransparentEdges(art.makeImage()!) == nil)
+        // Faint export residue must not enlarge the measured artwork or count as a sticker.
+        art.setFillColor(red: 0, green: 0, blue: 0, alpha: 1.0 / 255)
+        art.fill(CGRect(x: 0, y: 0, width: 100, height: 80))
         precondition(trimTransparentEdges(art.makeImage()!) == nil)
         art.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         art.fill(CGRect(x: 4, y: 7, width: 80, height: 40))

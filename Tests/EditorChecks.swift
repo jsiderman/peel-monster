@@ -9,6 +9,16 @@ extension Check {
         let root = folder.appendingPathComponent("My Library")
         try Library.installStarter(from: URL(fileURLWithPath: "Starter"), at: root)
         let editor = Editor(preferences: prefs)
+        let us = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
+        precondition(editor.measurement("2.5", locale: us) == 2.5)
+        precondition(editor.measurement(".125", locale: us) == 0.125)
+        precondition(editor.measurement("-2,5", locale: de) == -2.5)
+        precondition(editor.error == nil)
+        for (text, locale) in [("2 1/2", us), ("1/8", us), ("3in", us), ("0,125", us),
+                               ("0.125", de), ("1,2 mm", de), ("NaN", us), ("-∞", us), ("1e999", us)] {
+            precondition(editor.measurement(text, locale: locale) == nil && editor.error != nil)
+            editor.error = nil
+        }
         let undo = UndoManager()
         undo.groupsByEvent = false
         editor.undoManager = undo
@@ -62,6 +72,14 @@ extension Check {
         let other = Editor(preferences: prefs)
         let second = folder.appendingPathComponent("Other Library")
         try Library.installStarter(from: URL(fileURLWithPath: "Starter"), at: second)
+        // Avoid starting a sheet somewhere it cannot be saved.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: second.path)
+        if !FileManager.default.isWritableFile(atPath: second.path) {
+            editor.open(second)
+            precondition(editor.library?.folder == root && editor.items == mixed && editor.error != nil)
+            editor.error = nil
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: second.path)
         other.open(second)
         precondition(other.newBorder == 20 && other.favorites.isEmpty)
         precondition(other.items.allSatisfy { $0.borderPixels == 40 })

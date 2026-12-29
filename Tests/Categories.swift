@@ -19,9 +19,23 @@ extension Check {
         try Data(manifest.utf8).write(to: root.appendingPathComponent("Sheet.json"))
         try fm.createSymbolicLink(at: root.appendingPathComponent("Link"), withDestinationURL: folder)
         let original = try Library(folder: root)
-        precondition(original.categories == ["Space", "Unfiled"])
+        precondition(original.categories == ["Space", libraryRoot])
+        // A Finder folder called Unfiled is distinct from loose PNGs, even through Undo.
+        let finder = folder.appendingPathComponent("Finder")
+        try fm.createDirectory(at: finder.appendingPathComponent("Unfiled"), withIntermediateDirectories: true)
+        try png.write(to: finder.appendingPathComponent("Unfiled/Star.png"))
+        try png.write(to: finder.appendingPathComponent("Moon.png"))
+        let external = try Library(folder: finder)
+        let star = external.catalog.first { $0.name == "Star" }!
+        let moonFolder = external.catalog.first { $0.name == "Moon" }!.category
+        precondition(star.category != moonFolder)
+        let toRoot = try external.move(star, to: moonFolder, placements: [])
+        let toFolder = try toRoot.library.move(toRoot.renamed, to: star.category, placements: [])
+        precondition(toRoot.renamed.file == "Star.png" && toFolder.renamed.file == star.file)
+        precondition((try? external.createCategory("Today.rtfd")) == nil)
+        precondition(!fm.fileExists(atPath: finder.appendingPathComponent("Today.rtfd").path))
         let lib = try original.createCategory("  Night sky  ")
-        precondition(lib.categories == ["Night sky", "Space", "Unfiled"])
+        precondition(lib.categories == ["Night sky", "Space", libraryRoot])
         for bad in ["", "../Escape", "Extra/path", "Link", "All categories", "Unfiled", ".Layouts", "Sky.app", "space"] {
             precondition((try? lib.createCategory(bad)) == nil)
         }
@@ -39,9 +53,9 @@ extension Check {
         for bad in ["Link", ".Layouts", "../Escape", "Missing"] {
             precondition((try? lib.move(moon, to: bad, placements: expected)) == nil)
         }
-        precondition((try? lib.move(comet, to: "Unfiled", placements: expected)) == nil)
+        precondition((try? lib.move(comet, to: libraryRoot, placements: expected)) == nil)
         precondition((try? lib.renameCategory("Space", to: "Night sky", placements: expected)) == nil)
-        precondition((try? lib.renameCategory("Unfiled", to: "Other", placements: expected)) == nil)
+        precondition((try? lib.renameCategory(libraryRoot, to: "Other", placements: expected)) == nil)
 
         // Renaming a category also updates unlisted imports and every on-sheet copy.
         let renamed = try lib.renameCategory("Space", to: "Planets", placements: expected)
@@ -57,7 +71,7 @@ extension Check {
         let reopened = try Library(folder: root)
         let saved = try reopened.load()
         precondition(saved == expected && reopened.initial.map(\.file) == ["Night sky/001.png", ".Layouts/Copy.png"])
-        let loose = try reopened.move(moved.renamed, to: "Unfiled", placements: saved)
+        let loose = try reopened.move(moved.renamed, to: libraryRoot, placements: saved)
         precondition(loose.renamed.file == "001.png")
         let undone = try loose.library.move(loose.renamed, to: "Night sky", placements: loose.placements)
         precondition(undone.placements == expected)
