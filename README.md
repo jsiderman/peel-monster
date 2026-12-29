@@ -8,7 +8,9 @@ Designed for **US Letter** paper and cutters that scan a printed black outline. 
 
 I built this for [Printing Monster](https://printing-monster.com/). I kept opening the same Photoshop file to resize a handful of stickers, move them around and print. The fiddly part was finding room for one more sticker without letting two black cut lines touch.
 
-## Run it
+## Build and run
+
+Peel Monster is currently available as source code. A signed and notarized Mac download is planned. For now, [download the source ZIP](https://github.com/jsiderman/peel-monster/archive/refs/heads/main.zip) and unzip it, or clone this repository.
 
 You’ll need macOS 14 or newer and Apple’s Command Line Tools or Xcode. If you need the tools, run `xcode-select --install` first. From the project folder in Terminal, run
 
