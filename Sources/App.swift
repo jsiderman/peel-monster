@@ -352,7 +352,7 @@ struct Inspector: View {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 4) {
-                    Link("Jonathan Siderman", destination: URL(string: "https://siderman.dev")!)
+                    Link("siderman.dev", destination: URL(string: "https://siderman.dev")!)
                         .fontWeight(.semibold)
                     HStack(spacing: 3) {
                         Text("Made for").foregroundStyle(.secondary)
